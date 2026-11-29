@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { Book, Chapter, Language } from '../../types/book';
 import { t } from '../i18n';
+import { looksLikeChapterHeading } from './chapterHeading';
 
 export async function parseEpubFile(
   fileName: string,
@@ -107,8 +108,6 @@ export async function parseEpubFile(
     const chapterHtml = await chapterFile.async('text');
     const doc = parser.parseFromString(chapterHtml, 'text/html');
 
-    const chapterRegex = /^\s*(?:глава|розділ|том|часть|частина|chapter|act|акт|эпизод|інтерлюдія|интерлюдия|пролог|эпилог|епілог)\s*[\dIVXLCDM.:\s_-]*/i;
-
     const isEnglish = /[a-zA-Z]{4,}/.test(title);
     const defaultPrefix = isEnglish ? 'Chapter' : t('chapter', lang);
     let chapterTitle = doc.querySelector('h1, h2, h3, title')?.textContent?.trim() || `${defaultPrefix} ${chIndex}`;
@@ -131,7 +130,7 @@ export async function parseEpubFile(
         const text = el.textContent?.trim();
         if (text && text.length > 0) {
           const isHeading =
-            (tag === 'h1' || tag === 'h2' || chapterRegex.test(text)) &&
+            (tag === 'h1' || tag === 'h2' || looksLikeChapterHeading(text)) &&
             text.length < 100 &&
             !text.includes(',') &&
             !text.endsWith('.');

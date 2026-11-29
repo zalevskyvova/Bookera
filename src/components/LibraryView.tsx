@@ -3,7 +3,6 @@ import {
   Plus,
   Search,
   Trash2,
-  Clock,
   FileText,
   AlertCircle,
   Loader2,
@@ -232,28 +231,31 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     }
   };
 
+  const formatBookCount = (n: number) => {
+    const locale = lang === 'uk' ? 'uk' : lang === 'ru' ? 'ru' : 'en';
+    const form = new Intl.PluralRules(locale).select(n);
+    const key = form === 'one' ? 'bookCountOne' : form === 'few' ? 'bookCountFew' : 'bookCountMany';
+    return t(key, lang, { n });
+  };
+
   return (
-    <div className="min-h-screen bg-[#121316] text-neutral-200 flex flex-col">
+    <div className="min-h-screen bg-shelf-page text-shelf-text flex flex-col">
       {/* Safe Area Notch Shield */}
-      <TopStatusBarSpacer bgColor="#16171b" />
+      <TopStatusBarSpacer bgColor="#141415" />
 
       {/* Top Navbar */}
       <header
-        className="sticky z-30 bg-[#16171b]/95 border-b border-[#282a33] backdrop-blur-md px-4 py-3 sm:px-8 flex items-center justify-between transition-all"
+        className="sticky z-30 h-14 bg-shelf-page/95 border-b border-white/[0.08] backdrop-blur-md px-4 sm:px-8 flex items-center justify-between gap-3"
         style={{
           top: statusBarHeight,
           marginTop: statusBarHeight,
         }}
       >
-        <div className="flex items-center gap-2.5 min-w-0 pr-2">
-          <img
-            src="/logo.png"
-            alt="Bookera Logo"
-            className="w-9 h-9 rounded-xl object-contain shadow-md shadow-[#0d3d8a]/40 border border-[#1e58b8]/40 shrink-0"
-          />
+        <div className="flex items-center gap-3 min-w-0">
+          <img src="/logo.png" alt="" className="w-8 h-8 rounded-lg object-contain shrink-0" />
           <div className="min-w-0">
-            <h1 className="text-base sm:text-lg font-bold text-white tracking-tight leading-tight truncate">Bookera</h1>
-            <p className="text-[10px] text-neutral-400 font-medium leading-tight truncate">{t('librarySubtitle', lang)}</p>
+            <h1 className="text-base font-semibold leading-5 text-shelf-text truncate">Bookera</h1>
+            <p className="hidden sm:block text-xs leading-4 text-shelf-muted truncate">{t('librarySubtitle', lang)}</p>
           </div>
         </div>
 
@@ -262,13 +264,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             <button
               type="button"
               onClick={() => setIsSettingsOpen(true)}
-              className="h-9 px-2.5 bg-[#20222a] hover:bg-[#282a34] text-neutral-300 hover:text-white border border-[#2b2d37] rounded-lg transition-colors flex items-center justify-center gap-1.5 active:scale-95 shrink-0"
+              className="h-9 px-3 bg-shelf-raised hover:bg-shelf-hover text-shelf-secondary hover:text-shelf-text border border-white/[0.08] rounded-lg flex items-center justify-center gap-2 transition-[background-color,color,transform] duration-150 ease-book active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
               title={t('settings', lang)}
+              aria-label={t('settings', lang)}
             >
-              <Globe className="w-4 h-4 text-[#2196f3]" />
-              <span className="text-[11px] font-bold uppercase font-mono text-neutral-300">
-                {lang}
-              </span>
+              <Globe className="w-4 h-4 text-shelf-muted" strokeWidth={1.5} />
+              <span className="text-xs font-medium font-mono">{lang.toUpperCase()}</span>
             </button>
           )}
 
@@ -283,12 +284,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             type="button"
             disabled={isLoading}
             onClick={() => fileInputRef.current?.click()}
-            className="h-9 min-w-[128px] w-auto px-3.5 bg-[#2196f3] hover:bg-[#1e88e5] text-white rounded-lg text-xs font-semibold shadow transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0"
+            className="h-9 px-4 bg-shelf-text hover:bg-white text-shelf-page rounded-lg text-sm font-medium flex items-center justify-center gap-2 shrink-0 transition-[background-color,transform,opacity] duration-150 ease-book active:scale-[0.97] disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-shelf-page"
           >
             {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+              <Loader2 className="w-4 h-4 animate-spin shrink-0" strokeWidth={2} />
             ) : (
-              <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
+              <Plus className="w-4 h-4 shrink-0" strokeWidth={2} />
             )}
             <span className="truncate">{t('addBook', lang)}</span>
           </button>
@@ -296,25 +297,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
       </header>
 
       {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 flex flex-col gap-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 py-6 sm:px-8 flex flex-col gap-6">
         {/* Parsing Progress / Loading Banner */}
         {isLoading && (
-          <div className="bg-[#1c1f2b] border border-[#2b3954] rounded-xl p-4 flex items-center justify-between shadow-lg animate-in fade-in">
-            <div className="flex items-center gap-3">
-              <Loader2 className="w-5 h-5 text-[#2196f3] animate-spin shrink-0" />
-              <div>
-                <p className="text-xs font-semibold text-neutral-200">
-                  {statusMessage || t('statusReadingFile', lang)}
-                </p>
-                <p className="text-[10px] text-neutral-400 mt-0.5">
-                  {t('appName', lang)} - {t('librarySubtitle', lang)}
-                </p>
-              </div>
+          <div className="bg-shelf-card border border-white/[0.08] rounded-xl p-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <Loader2 className="w-4 h-4 text-shelf-accent animate-spin shrink-0" strokeWidth={2} />
+              <p className="text-sm text-shelf-text truncate">
+                {statusMessage || t('statusReadingFile', lang)}
+              </p>
             </div>
             <button
               type="button"
               onClick={handleCancelUpload}
-              className="text-xs font-semibold text-neutral-400 hover:text-white px-3 py-1.5 bg-[#262c3e] hover:bg-[#323a52] rounded-lg transition-colors border border-[#3b4766]"
+              className="h-8 px-3 shrink-0 text-sm text-shelf-secondary hover:text-shelf-text bg-shelf-raised hover:bg-shelf-hover border border-white/[0.08] rounded-md transition-colors duration-150 ease-book focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
             >
               {t('cancel', lang)}
             </button>
@@ -323,75 +319,73 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
         {/* Dismissible Error Banner */}
         {errorMessage && (
-          <div className="bg-red-950/40 border border-red-800/60 rounded-xl p-4 flex items-start justify-between gap-3 text-red-200 text-xs shadow-lg animate-in fade-in">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">{errorMessage}</div>
+          <div className="bg-shelf-negative/10 border border-shelf-negative/25 rounded-xl p-4 flex items-start justify-between gap-3">
+            <div className="flex items-start gap-3 min-w-0">
+              <AlertCircle className="w-4 h-4 text-shelf-negative shrink-0 mt-0.5" strokeWidth={1.5} />
+              <p className="text-sm leading-5 text-shelf-text">{errorMessage}</p>
             </div>
             <button
               type="button"
               onClick={() => setErrorMessage(null)}
-              className="p-1 rounded text-neutral-400 hover:text-white"
+              className="w-8 h-8 -m-2 shrink-0 flex items-center justify-center rounded-md text-shelf-muted hover:text-shelf-text transition-colors duration-150 ease-book focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
+              aria-label={t('cancel', lang)}
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
         )}
 
         {/* Search bar and counter */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-4">
           <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 top-3" />
+            <Search className="w-4 h-4 text-shelf-muted absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" strokeWidth={1.5} />
             <input
               type="text"
               placeholder={t('searchPlaceholder', lang)}
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full bg-[#1c1d22] border border-[#2c2e37] rounded-xl pl-10 pr-9 py-2 text-sm text-neutral-200 placeholder-neutral-500 focus:outline-none focus:border-[#2196f3] transition-colors"
+              className="w-full h-10 bg-shelf-card border border-white/[0.08] rounded-lg pl-9 pr-10 text-sm text-shelf-text placeholder:text-shelf-muted focus:outline-none focus:border-shelf-accent/60 transition-colors duration-150 ease-book"
             />
             {searchTerm && (
               <button
                 type="button"
                 onClick={() => setSearchTerm('')}
-                className="absolute right-2.5 top-2.5 p-1 rounded-md text-neutral-400 hover:text-white hover:bg-[#2b2d37] transition-colors"
+                className="absolute right-1 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center rounded-md text-shelf-muted hover:text-shelf-text hover:bg-shelf-raised transition-colors duration-150 ease-book focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
                 title={t('clearSearch', lang)}
+                aria-label={t('clearSearch', lang)}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" strokeWidth={1.5} />
               </button>
             )}
           </div>
 
-          <div className="text-xs text-neutral-400 flex items-center gap-2 self-end sm:self-center font-mono">
-            <span>{t('totalBooks', lang)} {books.length}</span>
-          </div>
+          <span className="ml-auto shrink-0 text-sm text-shelf-secondary tabular-nums">
+            {formatBookCount(books.length)}
+          </span>
         </div>
 
         {/* Book Grid */}
         {filteredBooks.length === 0 ? (
-          <div className="py-16 flex flex-col items-center justify-center text-center p-6 bg-[#17181d] rounded-2xl border border-[#252731]">
-            <div className="w-16 h-16 rounded-full bg-[#22242d] flex items-center justify-center text-neutral-500 mb-4">
-              <FileText className="w-8 h-8 opacity-40" />
+          <div className="py-16 px-6 flex flex-col items-center justify-center text-center bg-shelf-card rounded-2xl border border-white/[0.08]">
+            <div className="w-12 h-12 rounded-full bg-shelf-raised flex items-center justify-center mb-4">
+              <FileText className="w-5 h-5 text-shelf-muted" strokeWidth={1.5} />
             </div>
-            <h3 className="text-base font-semibold text-neutral-200 mb-1">
+            <h3 className="text-base font-medium text-shelf-text mb-1">
               {searchTerm ? t('notFoundTitle', lang) : t('emptyTitle', lang)}
             </h3>
-            <p className="text-xs text-neutral-400 max-w-sm mb-6 leading-relaxed">
-              {searchTerm
-                ? t('notFoundDesc', lang)
-                : t('emptyDesc', lang)}
+            <p className="text-sm leading-5 text-shelf-secondary max-w-sm">
+              {searchTerm ? t('notFoundDesc', lang) : t('emptyDesc', lang)}
             </p>
 
             {!searchTerm && (
-              <div className="flex items-center justify-center">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="px-5 py-2.5 bg-[#2196f3] hover:bg-[#1e88e5] text-white text-xs font-semibold rounded-lg shadow-md transition-colors flex items-center gap-2 active:scale-95"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>{t('selectFileFromDevice', lang)}</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="mt-6 h-10 px-4 bg-shelf-text hover:bg-white text-shelf-page text-sm font-medium rounded-lg flex items-center gap-2 transition-[background-color,transform] duration-150 ease-book active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70 focus-visible:ring-offset-2 focus-visible:ring-offset-shelf-card"
+              >
+                <Plus className="w-4 h-4" strokeWidth={2} />
+                <span>{t('selectFileFromDevice', lang)}</span>
+              </button>
             )}
           </div>
         ) : (
@@ -412,8 +406,16 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
               return (
                 <div
                   key={book.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onOpenBook(book)}
-                  className="group relative bg-[#1c1d22] border border-[#2b2d37] sm:hover:border-neutral-600 rounded-xl overflow-hidden cursor-pointer flex flex-col justify-between transition-all duration-200 active:scale-[0.99] hover:shadow-xl shadow-black/40 select-none"
+                  onKeyDown={(e) => {
+                    if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                      e.preventDefault();
+                      onOpenBook(book);
+                    }
+                  }}
+                  className="group relative bg-shelf-card border border-white/[0.08] sm:hover:border-white/[0.16] rounded-xl overflow-hidden cursor-pointer flex flex-col select-none transition-[border-color,transform] duration-150 ease-book active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
                   style={{
                     WebkitTouchCallout: 'none',
                     WebkitUserSelect: 'none',
@@ -421,7 +423,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   }}
                 >
                   {/* Book Cover */}
-                  <div className="relative w-full aspect-[2/3] bg-[#242620] overflow-hidden flex items-center justify-center select-none">
+                  <div className="relative w-full aspect-[2/3] bg-shelf-raised overflow-hidden select-none">
                     {book.coverUrl && !failedCovers[book.id] ? (
                       <img
                         src={book.coverUrl}
@@ -430,68 +432,53 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         decoding="async"
                         draggable={false}
                         onError={() => setFailedCovers((prev) => ({ ...prev, [book.id]: true }))}
-                        className="w-full h-full object-cover sm:group-hover:scale-105 transition-transform duration-300 pointer-events-none select-none"
+                        className="w-full h-full object-cover pointer-events-none select-none"
                       />
                     ) : (
-                      <div className="w-full h-full p-4 pt-11 flex flex-col justify-between bg-gradient-to-br from-[#1f2937] via-[#111827] to-[#0f172a] text-neutral-300 select-none">
-                        <div>
-                          <div className="text-[10px] uppercase font-bold tracking-widest text-neutral-400">
-                            Bookera
-                          </div>
-                        </div>
-                        <div className="font-serif text-sm font-bold line-clamp-3 leading-snug my-auto">
-                          {book.title}
-                        </div>
-                        <div className="text-[10px] text-neutral-400 truncate">{book.author}</div>
-                      </div>
+                      <ClothCover title={book.title} author={book.author} />
                     )}
 
-                    {/* Format Badge */}
-                    <span className="absolute top-2 right-2 bg-black/80 backdrop-blur-md text-[10px] font-mono uppercase px-2 py-0.5 rounded text-neutral-200 border border-white/10 pointer-events-none select-none">
-                      {book.format}
-                    </span>
-
-                    {/* Delete action button */}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setBookToDelete(book);
-                      }}
-                      className="absolute top-2 left-2 p-1.5 bg-black/80 hover:bg-red-900/90 backdrop-blur-md rounded-lg text-neutral-300 hover:text-white border border-white/10 transition-all active:scale-95"
-                      title={t('deleteBook', lang)}
+                    {/* Reading progress, drawn along the bottom edge of the cover */}
+                    <div
+                      className="absolute inset-x-0 bottom-0 h-0.5 bg-black/50"
+                      role="progressbar"
+                      aria-valuenow={progressPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <div className="h-full bg-shelf-accent" style={{ width: `${progressPct}%` }} />
+                    </div>
                   </div>
 
                   {/* Info block */}
-                  <div className="p-3 flex flex-col flex-1 justify-between gap-2 select-none">
-                    <div>
-                      <h4 className="text-xs font-semibold text-neutral-200 line-clamp-2 sm:group-hover:text-white transition-colors leading-snug">
-                        {book.title}
-                      </h4>
-                      <p className="text-[11px] text-neutral-400 truncate mt-0.5">{book.author}</p>
-                    </div>
+                  <div className="p-3 flex flex-col flex-1 select-none">
+                    <h4 className="text-sm font-medium leading-5 text-shelf-text line-clamp-2">
+                      {book.title}
+                    </h4>
+                    <p className="text-[13px] leading-5 text-shelf-secondary truncate">{book.author}</p>
 
-                    <div className="space-y-1.5 pt-1">
-                      {/* Progress bar */}
-                      <div className="w-full h-1 bg-[#2b2d37] rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-[#2196f3]"
-                          style={{ width: `${progressPct}%` }}
-                        />
+                    <div className="mt-auto pt-3 flex items-end justify-between gap-2">
+                      <div className="min-w-0 text-xs leading-4 text-shelf-muted space-y-1">
+                        <p className="font-mono tabular-nums truncate">
+                          {progressPct}% · {t('chapterShort', lang)} {book.currentChapterIndex + 1}/{book.totalChapters}
+                        </p>
+                        <p className="truncate">
+                          <span className="font-mono uppercase">{book.format}</span> · {formatLastRead(book.lastReadTimestamp)}
+                        </p>
                       </div>
 
-                      <div className="flex items-center justify-between text-[10px] text-neutral-400 font-mono">
-                        <span>{t('chapterShort', lang)} {book.currentChapterIndex + 1}/{book.totalChapters}</span>
-                        <span>{progressPct}%</span>
-                      </div>
-
-                      <div className="flex items-center gap-1 text-[9px] text-neutral-500 pt-0.5 border-t border-[#2b2d37]/50">
-                        <Clock className="w-2.5 h-2.5" />
-                        <span>{formatLastRead(book.lastReadTimestamp)}</span>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setBookToDelete(book);
+                        }}
+                        className="w-9 h-9 -mr-2 -mb-2 shrink-0 flex items-center justify-center rounded-lg text-shelf-muted hover:text-shelf-negative hover:bg-shelf-raised transition-colors duration-150 ease-book focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-shelf-accent/70"
+                        title={t('deleteBook', lang)}
+                        aria-label={t('deleteBook', lang)}
+                      >
+                        <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                      </button>
                     </div>
                   </div>
                 </div>
@@ -524,6 +511,39 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           onUpdateSettings={onUpdateSettings}
         />
       )}
+    </div>
+  );
+};
+
+/** Muted bookcloth colors for books without a cover image. */
+const CLOTH_COLORS = ['#4a2328', '#1f3a2f', '#1e2a45', '#584222', '#3a2540', '#1f3a3e', '#3e2c22', '#2e3324'];
+
+function pickClothColor(seed: string): string {
+  let h = 0;
+  for (let i = 0; i < seed.length; i++) h = (h * 31 + seed.charCodeAt(i)) | 0;
+  return CLOTH_COLORS[Math.abs(h) % CLOTH_COLORS.length];
+}
+
+/** A cloth-bound cover drawn in code: spine hinge, blind-stamped frame, serif title. */
+const ClothCover: React.FC<{ title: string; author: string }> = ({ title, author }) => {
+  const color = pickClothColor(title);
+  return (
+    <div
+      className="w-full h-full relative flex flex-col items-center justify-center px-5 text-center"
+      style={{
+        backgroundColor: color,
+        backgroundImage: [
+          // spine hinge on the left edge
+          'linear-gradient(90deg, rgba(0,0,0,0.38) 0, rgba(0,0,0,0) 7%, rgba(255,255,255,0.05) 8%, rgba(255,255,255,0) 11%)',
+          // soft light from the top
+          'linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.22))',
+        ].join(','),
+      }}
+    >
+      <div className="absolute inset-3 left-5 rounded-sm border border-[#efe9de]/[0.14] pointer-events-none" />
+      <p className="font-serif text-[15px] font-medium leading-snug text-[#efe9de] line-clamp-4">{title}</p>
+      <span className="my-3 block w-6 h-px bg-[#efe9de]/40" />
+      <p className="text-[11px] leading-4 text-[#efe9de]/70 line-clamp-2">{author}</p>
     </div>
   );
 };

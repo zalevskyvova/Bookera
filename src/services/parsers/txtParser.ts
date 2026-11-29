@@ -1,13 +1,12 @@
 import { Book, Chapter, Language } from '../../types/book';
 import { t } from '../i18n';
+import { looksLikeChapterHeading } from './chapterHeading';
 
 export function parseTxtContent(fileName: string, content: string, lang: Language = 'uk'): Book {
   const lines = content.split(/\r?\n/);
   const title = fileName.replace(/\.[^/.]+$/, "");
   
   // Chapter detection patterns for light novels, web novels, books
-  const chapterRegex = /^\s*(?:глава|розділ|том|часть|частина|chapter|act|акт|эпизод|інтерлюдія|интерлюдия|пролог|эпилог|епілог)\s*[\dIVXLCDM.:\s_-]*/i;
-  
   const isEnglish = /[a-zA-Z]{4,}/.test(title + ' ' + content.slice(0, 500));
   const defaultPrefix = isEnglish ? 'Chapter' : t('chapter', lang);
   
@@ -21,7 +20,7 @@ export function parseTxtContent(fileName: string, content: string, lang: Languag
     if (!line) continue;
 
     // Check if line looks like a chapter header
-    if (chapterRegex.test(line) && line.length < 120) {
+    if (looksLikeChapterHeading(line, 120)) {
       if (currentParagraphs.length > 0) {
         chapters.push({
           id: `ch_${chapterIndex}`,
