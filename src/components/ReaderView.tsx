@@ -10,7 +10,7 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
-import { Book, Chapter, ReaderSettings, Bookmark, Language } from '../types/book';
+import { Book, Chapter, ReaderSettings, Bookmark, Language, getFontFamilyCss } from '../types/book';
 import { RanobeSettingsModal } from './RanobeSettingsModal';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { TableOfContentsDrawer } from './TableOfContentsDrawer';
@@ -371,23 +371,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     [book.chapters, goToChapter]
   );
 
-  // Font family style mapping
-  const getFontFamilyStyle = () => {
-    switch (settings.fontFamily) {
-      case 'serif':
-        return 'Georgia, Cambria, "Times New Roman", Times, serif';
-      case 'pt-serif':
-        return '"PT Serif", "Merriweather", Georgia, serif';
-      case 'georgia':
-        return 'Georgia, serif';
-      case 'sans-serif':
-        return 'sans-serif';
-      case 'monospace':
-        return 'monospace';
-      default:
-        return 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-    }
-  };
+  const fontFamilyStyle = getFontFamilyCss(settings.fontFamily);
 
   const isCurrentChapterBookmarked = bookmarks.some((b) => b.chapterId === currentChapter?.id);
 
@@ -539,8 +523,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
           } ${settings.textAlign === 'justify' ? 'text-justify' : 'text-left'}`}
           style={{
             maxWidth: `${settings.containerWidth}%`,
-            fontFamily: getFontFamilyStyle(),
+            fontFamily: fontFamilyStyle,
             fontSize: `${settings.fontSize}px`,
+            fontWeight: settings.fontWeight ?? 400,
             lineHeight: settings.lineHeight,
           }}
         >
