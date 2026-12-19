@@ -3,6 +3,9 @@ name: Release Bookera APK
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'Screenshots/**'
     tags: ['v*']
   workflow_dispatch:
     inputs:
