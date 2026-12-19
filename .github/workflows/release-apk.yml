@@ -58,9 +58,11 @@ jobs:
             VER="${BASE_MAJOR_MINOR}.${{ github.run_number }}"
             TAG="v${VER}"
           fi
+          VERSION_CODE=$(( ${{ github.run_number }} + 1 ))
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
-          echo "Release tag: ${TAG} (version: ${VER})"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG} (version: ${VER}, versionCode: ${VERSION_CODE})"
 
       - run: npm ci
       - run: npm test
@@ -83,13 +85,17 @@ jobs:
             store="$RUNNER_TEMP/bookera.keystore"
             printf '%s' "$KEYSTORE" | base64 --decode > "$store"
             ./gradlew assembleRelease \
+              -PbookeraVersionCode="${{ steps.meta.outputs.version_code }}" \
+              -PbookeraVersionName="${{ steps.meta.outputs.version }}" \
               -Pandroid.injected.signing.store.file="$store" \
               -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
               -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
               -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
             cp app/build/outputs/apk/release/app-release.apk ../Bookera.apk
           else
-            ./gradlew assembleDebug
+            ./gradlew assembleDebug \
+              -PbookeraVersionCode="${{ steps.meta.outputs.version_code }}" \
+              -PbookeraVersionName="${{ steps.meta.outputs.version }}"
             cp app/build/outputs/apk/debug/app-debug.apk ../Bookera.apk
           fi
 
