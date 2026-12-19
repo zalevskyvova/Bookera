@@ -7,6 +7,7 @@ interface SliderProps {
   max: number;
   step?: number;
   unit?: string;
+  displayValue?: string;
   onChange: (value: number) => void;
   hasIndicator?: boolean;
 }
@@ -18,6 +19,7 @@ export const Slider: React.FC<SliderProps> = ({
   max,
   step = 1,
   unit = '',
+  displayValue,
   onChange,
   hasIndicator,
 }) => {
@@ -31,7 +33,7 @@ export const Slider: React.FC<SliderProps> = ({
           <span>{label}</span>
         </div>
         <span className="text-sm text-neutral-400 font-mono">
-          {value}{unit}
+          {displayValue ?? `${value}${unit}`}
         </span>
       </div>
       <div className="relative w-full flex items-center h-11">

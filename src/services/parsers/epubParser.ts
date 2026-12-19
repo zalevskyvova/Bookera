@@ -1,4 +1,5 @@
-import { chapterRegex, walkContent } from './chapter';
+import { walkContent } from './chapter';
+import { looksLikeChapterHeading } from './chapterHeading';
 import { decodeTextBuffer } from '../encoding';
 import JSZip from 'jszip';
 import { Book, Chapter, Language } from '../../types/book';
@@ -115,7 +116,7 @@ export async function parseEpubFile(
     }
 
     walkContent(doc.querySelector('body') || doc.documentElement, (text, heading) => {
-      if (heading || (text.length < 100 && chapterRegex.test(text))) {
+      if (heading || looksLikeChapterHeading(text, 99)) {
         finish();
         chapterTitle = text.slice(0, 80);
       } else {

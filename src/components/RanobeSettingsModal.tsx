@@ -2,7 +2,15 @@ import React, { useEffect, useState } from 'react';
 import { X, ChevronDown, Globe, RotateCcw, Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { version } from '../../package.json';
 import { checkLatestRelease, GITHUB_RELEASES_URL, openDownloadUrl, ReleaseCheckError, type ReleaseCheckResult } from '../services/githubUpdate';
-import { ReaderSettings, ThemePreset, THEME_PALETTES, DEFAULT_SETTINGS, Language } from '../types/book';
+import {
+  ReaderSettings,
+  ThemePreset,
+  THEME_PALETTES,
+  DEFAULT_SETTINGS,
+  Language,
+  FontFamily,
+  getFontFamilyCss,
+} from '../types/book';
 import { Toggle } from './UI/Toggle';
 import { Slider } from './UI/Slider';
 import { SegmentedControl } from './UI/SegmentedControl';
@@ -302,23 +310,80 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
             />
           </div>
 
-          {/* Font Family */}
-          <div className="pt-3">
-            <label className="block mb-2 text-sm font-medium text-neutral-200">{t('fontFamily', settings.language)}</label>
-            <div className="relative">
-              <select
-                value={settings.fontFamily}
-                onChange={(e) => update('fontFamily', e.target.value as ReaderSettings['fontFamily'])}
-                className="w-full appearance-none bg-[#24262e] border border-[#343743] rounded-lg px-4 py-2.5 text-neutral-200 text-sm font-medium focus:outline-none focus:border-[#2196f3]"
-              >
-                <option value="default">{t('fontDefault', settings.language)}</option>
-                <option value="serif">{t('fontSerif', settings.language)}</option>
-                <option value="pt-serif">PT Serif / Merriweather</option>
-                <option value="georgia">Georgia</option>
-                <option value="sans-serif">{t('fontSans', settings.language)}</option>
-                <option value="monospace">{t('fontMonospace', settings.language)}</option>
-              </select>
-              <ChevronDown className="w-4 h-4 text-neutral-400 absolute right-3 top-3 pointer-events-none" />
+          {/* Font Family & Weight */}
+          <div className="pt-3 space-y-3">
+            <div>
+              <label className="block mb-2 text-sm font-medium text-neutral-200">{t('fontFamily', settings.language)}</label>
+              <div className="relative">
+                <select
+                  value={settings.fontFamily}
+                  onChange={(e) => update('fontFamily', e.target.value as FontFamily)}
+                  style={{ fontFamily: getFontFamilyCss(settings.fontFamily) }}
+                  className="w-full appearance-none bg-[#24262e] border border-[#343743] rounded-lg px-4 py-2.5 pr-9 text-neutral-200 text-sm font-medium focus:outline-none focus:border-[#2196f3]"
+                >
+                  <optgroup label={t('fontGroupSerif', settings.language)}>
+                    <option value="literata">Literata</option>
+                    <option value="lora">Lora</option>
+                    <option value="merriweather">Merriweather</option>
+                    <option value="source-serif-4">Source Serif 4</option>
+                    <option value="eb-garamond">EB Garamond</option>
+                    <option value="vollkorn">Vollkorn</option>
+                    <option value="pt-serif">PT Serif</option>
+                    <option value="georgia">Georgia</option>
+                    <option value="serif">{t('fontSerif', settings.language)}</option>
+                  </optgroup>
+                  <optgroup label={t('fontGroupSans', settings.language)}>
+                    <option value="default">{t('fontDefault', settings.language)}</option>
+                    <option value="inter">Inter</option>
+                    <option value="open-sans">Open Sans</option>
+                    <option value="nunito">Nunito</option>
+                    <option value="sans-serif">{t('fontSans', settings.language)}</option>
+                  </optgroup>
+                  <optgroup label={t('fontGroupMono', settings.language)}>
+                    <option value="jetbrains-mono">JetBrains Mono</option>
+                    <option value="monospace">{t('fontMonospace', settings.language)}</option>
+                  </optgroup>
+                </select>
+                <ChevronDown className="w-4 h-4 text-neutral-400 absolute right-3 top-3 pointer-events-none" />
+              </div>
+            </div>
+
+            <Slider
+              label={t('fontWeight', settings.language)}
+              value={settings.fontWeight ?? 400}
+              min={300}
+              max={700}
+              step={100}
+              displayValue={`${settings.fontWeight ?? 400} · ${t(
+                ({
+                  300: 'fontWeightLight',
+                  400: 'fontWeightRegular',
+                  500: 'fontWeightMedium',
+                  600: 'fontWeightSemiBold',
+                  700: 'fontWeightBold',
+                }[settings.fontWeight ?? 400] ?? 'fontWeightRegular') as TranslationKey,
+                settings.language
+              )}`}
+              onChange={(val) => update('fontWeight', val)}
+            />
+
+            {/* Live Typography Preview */}
+            <div
+              className="rounded-lg border border-[#343743] px-3.5 py-2.5 transition-colors"
+              style={{
+                backgroundColor: settings.customBgColor.startsWith('#')
+                  ? settings.customBgColor
+                  : `#${settings.customBgColor}`,
+                color: settings.customTextColor.startsWith('#')
+                  ? settings.customTextColor
+                  : `#${settings.customTextColor}`,
+                fontFamily: getFontFamilyCss(settings.fontFamily),
+                fontWeight: settings.fontWeight ?? 400,
+                fontSize: `${Math.min(20, Math.max(13, settings.fontSize))}px`,
+                lineHeight: 1.5,
+              }}
+            >
+              {t('fontPreviewSample', settings.language)}
             </div>
           </div>
 

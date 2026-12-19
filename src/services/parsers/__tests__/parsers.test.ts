@@ -4,6 +4,7 @@ import { parseFb2Content } from '../fb2Parser';
 import { parseTxtContent } from '../txtParser';
 import { parseEpubFile } from '../epubParser';
 import { decodeTextBuffer } from '../../encoding';
+import { parseImport } from '../../parseImport';
 import { calculateBookProgress } from '../../../types/book';
 
 test('encoding declaration takes priority over valid UTF-8, BOM over fallback', () => {
@@ -32,6 +33,40 @@ test('only headings split prose', () => {
 test('a period in dialogue does not make a chapter heading', () => {
   const book = parseTxtContent('a', 'Глава 1\nТом сказал...\nТом... Ты здесь?\nЧасть людей...\nТом II\nФінал');
   expect(book.chapters.map(c => c.content)).toEqual([['Том сказал...', 'Том... Ты здесь?', 'Часть людей...'], ['Фінал']]);
+});
+
+test('numbered and ordinal headings work alongside legacy separators', () => {
+  const book = parseTxtContent('a', 'Chapter_1\nOne\nPart II\nTwo\nТретя глава\nТри');
+  expect(book.chapters.map(c => c.title)).toEqual(['Chapter_1', 'Part II', 'Третя глава']);
+});
+
+test('FB2 worker combines metadata, styled headings, section breaks and inline images', async () => {
+  const xml = '<FictionBook><description><title-info><book-title>Untitled</book-title>' +
+    '<author><nickname>Writer</nickname></author></title-info></description><body>' +
+    '<section><title><p>Part I</p><p>Start</p></title><p>Intro</p><p>***</p>' +
+    [1, 2, 3, 4].map(n => `<p><strong>Arc ${n}</strong></p><p>Text</p>`).join('') +
+    '<p>Chapter 5 was short.</p><p>Before<image href="#pic"/>After</p></section>' +
+    '<section><p>Last</p></section></body><binary id="pic">YQ==</binary></FictionBook>';
+  const book = await parseImport('My.book.fb2', new TextEncoder().encode(xml).buffer, 'en', () => {});
+  expect(book).toMatchObject({ title: 'My.book', author: 'Writer', totalChapters: 6 });
+  expect(book.chapters[0]).toMatchObject({ title: 'Part I. Start', content: ['Intro'] });
+  expect(book.chapters[4].content).toEqual(['Text', 'Chapter 5 was short.', 'Before', '[IMG:pic]', 'After']);
+  expect(book.chapters[5]).toMatchObject({ title: 'Chapter 6', content: ['Last'] });
+  expect(book.images?.pic).toBe('data:image/jpeg;base64,YQ==');
+});
+
+test('FB2 carries a parent title into its first untitled section only', () => {
+  const book = parseFb2Content('a.fb2', '<FictionBook><body><section><title>Start</title>' +
+    '<section><p>A &mdash; B</p></section><section><p>Next</p></section></section></body></FictionBook>');
+  expect(book.chapters.map(c => c.title)).toEqual(['Start', 'Chapter 2']);
+  expect(book.chapters[0].content).toEqual(['A — B']);
+});
+
+test('FB2 splits long unstructured books without splitting titled chapters', () => {
+  const lines = '<p>Text</p>'.repeat(301);
+  const parse = (heading: string) => parseFb2Content('a.fb2', `<FictionBook><body>${heading}${lines}</body></FictionBook>`);
+  expect(parse('').chapters.map(c => c.content.length)).toEqual([150, 150, 1]);
+  expect(parse('<title>Start</title>').totalChapters).toBe(1);
 });
 
 test('FB2 handles unbound image prefixes and malformed XML', () => {

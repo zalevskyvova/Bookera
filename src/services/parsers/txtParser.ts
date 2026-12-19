@@ -1,4 +1,4 @@
-import { chapterRegex } from './chapter';
+import { looksLikeChapterHeading } from './chapterHeading';
 import { Book, Chapter, Language } from '../../types/book';
 import { t } from '../i18n';
 
@@ -23,7 +23,7 @@ export function parseTxtContent(
     if (!line) continue;
 
     // Check if line looks like a chapter header
-    if (chapterRegex.test(line) && line.length < 120) {
+    if (looksLikeChapterHeading(line)) {
       if (currentParagraphs.length > 0) {
         chapters.push({
           id: `ch_${chapterIndex}`,

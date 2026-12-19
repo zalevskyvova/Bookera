@@ -47,6 +47,47 @@ export function calculateBookProgress(currentChapterIndex: number, scrollPercent
 
 export type ThemePreset = 'white' | 'light' | 'sepia' | 'parchment' | 'slate' | 'black';
 
+export type FontFamily =
+  | 'default'
+  | 'literata'
+  | 'lora'
+  | 'merriweather'
+  | 'source-serif-4'
+  | 'eb-garamond'
+  | 'vollkorn'
+  | 'pt-serif'
+  | 'georgia'
+  | 'serif'
+  | 'inter'
+  | 'open-sans'
+  | 'nunito'
+  | 'sans-serif'
+  | 'jetbrains-mono'
+  | 'monospace';
+
+export const FONT_FAMILY_CSS: Record<FontFamily, string> = {
+  default: 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif',
+  literata: '"Literata Variable", Georgia, serif',
+  lora: '"Lora Variable", Georgia, serif',
+  merriweather: '"Merriweather", Georgia, serif',
+  'source-serif-4': '"Source Serif 4 Variable", Georgia, serif',
+  'eb-garamond': '"EB Garamond Variable", Georgia, serif',
+  vollkorn: '"Vollkorn Variable", Georgia, serif',
+  'pt-serif': '"PT Serif", Georgia, serif',
+  georgia: 'Georgia, serif',
+  serif: 'Georgia, Cambria, "Times New Roman", Times, serif',
+  inter: '"Inter Variable", system-ui, sans-serif',
+  'open-sans': '"Open Sans Variable", system-ui, sans-serif',
+  nunito: '"Nunito Variable", system-ui, sans-serif',
+  'sans-serif': 'sans-serif',
+  'jetbrains-mono': '"JetBrains Mono Variable", monospace',
+  monospace: 'monospace',
+};
+
+export function getFontFamilyCss(fontFamily: FontFamily): string {
+  return FONT_FAMILY_CSS[fontFamily] ?? FONT_FAMILY_CSS.default;
+}
+
 export interface ReaderSettings {
   language: Language;
   theme: ThemePreset;
@@ -55,7 +96,8 @@ export interface ReaderSettings {
   sidePadding: boolean; // "Отступ: Включен | Выключен"
   textAlign: 'left' | 'justify'; // "Выравнивание текста: По левому краю | По ширине"
   menuTrigger: 'tap' | 'scroll'; // "Показать или скрыть меню: Нажатием | Скроллом"
-  fontFamily: 'default' | 'serif' | 'sans-serif' | 'georgia' | 'pt-serif' | 'monospace';
+  fontFamily: FontFamily;
+  fontWeight: number; // CSS font-weight: 300..700
   disableImages: boolean; // "Отключить изображения для экономии трафика"
   keepScreenOn: boolean;
   volumeKeyNavigation: boolean;
@@ -85,6 +127,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   textAlign: 'left',
   menuTrigger: 'tap',
   fontFamily: 'default',
+  fontWeight: 400,
   disableImages: false,
   keepScreenOn: false,
   volumeKeyNavigation: false,

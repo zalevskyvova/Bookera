@@ -1,17 +1,18 @@
-export const chapterRegex = /^(?:(?:глава|розділ|том|часть|частина|chapter|act|акт|эпизод|інтерлюдія|интерлюдия)[\s.:_–—-]*(?:\d+|[IVXLCDM]+)(?=$|[\s.:_–—-])|(?:пролог|эпилог|епілог|prologue|epilogue|інтерлюдія|интерлюдия)(?:$|\s*[:–—-]))/i;
-
 // Flush inline text at block and image boundaries, preserving reading order.
-export function walkContent(root: Element, emit: (text: string, heading: boolean) => void,
+export function walkContent(root: Element, emit: (text: string, heading: boolean, styled: boolean) => void,
   image: (element: Element) => void, section?: () => void) {
   let pending = '';
+  let whollyStyled = true;
   function flush() {
     const text = pending.replace(/\s+/g, ' ').trim();
-    if (text) emit(text, false);
+    if (text) emit(text, false, whollyStyled);
+    whollyStyled = true;
     pending = '';
   }
-  function visit(node: Node) {
+  function visit(node: Node, styled = false) {
     if (node.nodeType === 3) {
       pending += node.textContent;
+      if (!styled && node.textContent?.trim()) whollyStyled = false;
       return;
     }
     if (node.nodeType !== 1) return;
@@ -25,14 +26,17 @@ export function walkContent(root: Element, emit: (text: string, heading: boolean
     }
     if (['title', 'subtitle', 'h1', 'h2'].includes(tag)) {
       flush();
-      const text = el.textContent?.replace(/\s+/g, ' ').trim();
-      if (text) emit(text, true);
+      const parts = tag === 'title' ? Array.from(el.querySelectorAll('p'), p => (p.textContent || '').trim()).filter(Boolean) : [];
+      const title = parts.length ? parts.reduce((a, b) => a + (/[.!?:;,—–-]$/.test(a) ? ' ' : '. ') + b) : el.textContent;
+      const text = title?.replace(/\s+/g, ' ').trim();
+      if (text) emit(text, true, false);
       return;
     }
-    const block = /^(p|section|div|article|blockquote|br|li|h[3-6]|v|tr|figure|figcaption)$/.test(tag);
+    const block = /^(p|section|div|article|blockquote|br|li|h[3-6]|v|text-author|tr|figure|figcaption)$/.test(tag);
     if (block) flush();
     if (tag === 'section') section?.();
-    el.childNodes.forEach(visit);
+    const inlineStyle = styled || tag === 'strong' || tag === 'emphasis';
+    el.childNodes.forEach(child => visit(child, inlineStyle));
     if (block) flush();
   }
   visit(root);
