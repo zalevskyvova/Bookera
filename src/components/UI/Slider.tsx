@@ -34,15 +34,16 @@ export const Slider: React.FC<SliderProps> = ({
           {value}{unit}
         </span>
       </div>
-      <div className="relative w-full flex items-center h-5">
+      <div className="relative w-full flex items-center h-11">
         <input
           type="range"
+          aria-label={label}
           min={min}
           max={max}
           step={step}
           value={value}
           onChange={(e) => onChange(parseFloat(e.target.value))}
-          className="absolute inset-0 w-full h-1.5 opacity-0 cursor-pointer z-10"
+          className="absolute inset-0 w-full h-11 opacity-0 cursor-pointer z-10"
         />
         <div className="w-full h-1.5 bg-[#383b44] rounded-full overflow-hidden">
           <div

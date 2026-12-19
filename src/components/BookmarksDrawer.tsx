@@ -52,7 +52,7 @@ export const BookmarksDrawer: React.FC<BookmarksDrawerProps> = ({
         {/* Header */}
         <div
           className="flex items-center justify-between px-5 pb-4 border-b border-[#2c2e36]"
-          style={{ paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 24px) + 12px)' }}
+          style={{ paddingTop: 'calc(var(--status-bar-height) + 12px)' }}
         >
           <div className="flex items-center gap-2">
             <Bookmark className="w-5 h-5 text-[#2196f3]" />

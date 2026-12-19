@@ -3,6 +3,10 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    --status-bar-height: max(env(safe-area-inset-top, 0px), var(--native-status-height, 0px));
+  }
+
   * {
     -webkit-tap-highlight-color: transparent;
     forced-color-adjust: none;

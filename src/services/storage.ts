@@ -11,6 +11,14 @@ interface BookeraDB extends DBSchema {
     key: string;
     value: Chapter[];
   };
+  book_chapter_items: {
+    key: string;
+    value: Chapter;
+  };
+  book_images: {
+    key: string;
+    value: Blob;
+  };
   bookmarks: {
     key: string;
     value: Bookmark;
@@ -23,7 +31,7 @@ interface BookeraDB extends DBSchema {
 }
 
 const DB_NAME = 'bookera_reader_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 let dbPromise: Promise<IDBPDatabase<BookeraDB>> | null = null;
 
@@ -37,6 +45,12 @@ export function getDB() {
         }
         if (!db.objectStoreNames.contains('book_chapters')) {
           db.createObjectStore('book_chapters');
+        }
+        if (!db.objectStoreNames.contains('book_chapter_items')) {
+          db.createObjectStore('book_chapter_items');
+        }
+        if (!db.objectStoreNames.contains('book_images')) {
+          db.createObjectStore('book_images');
         }
         if (!db.objectStoreNames.contains('bookmarks')) {
           const bookmarkStore = db.createObjectStore('bookmarks', { keyPath: 'id' });
@@ -53,57 +67,163 @@ export function getDB() {
 
 export async function getAllBooks(): Promise<Book[]> {
   const db = await getDB();
-  const books = await db.getAllFromIndex('books', 'by-date');
-
-  // Seamless migration for books stored in v1 with inline chapters
-  for (let i = 0; i < books.length; i++) {
-    const b = books[i];
-    if (b.chapters && b.chapters.length > 0) {
-      await db.put('book_chapters', b.chapters, b.id);
-      const lightweightBook: Book = { ...b, chapters: [] };
-      await db.put('books', lightweightBook);
-      books[i] = lightweightBook;
-    }
+  const books: Book[] = [];
+  // A v1 record can still contain the entire book. Discard its text before reading the next.
+  let cursor = await db.transaction('books').store.index('by-date').openCursor(null, 'prev');
+  while (cursor) {
+    const { images, ...book } = cursor.value;
+    books.push({ ...book, chapters: [] });
+    cursor = await cursor.continue();
   }
-
-  return books.reverse();
+  return books;
 }
 
-export async function getBookWithChapters(id: string): Promise<Book | undefined> {
-  const db = await getDB();
-  const book = await db.get('books', id);
-  if (!book) return undefined;
+function bookRange(id: string) {
+  return IDBKeyRange.bound(`${id}::`, `${id}::\uffff`);
+}
 
-  if (book.chapters && book.chapters.length > 0) {
-    return book;
+function imageBlob(data: Blob | string): Blob {
+  if (typeof data !== 'string') return data;
+  const comma = data.indexOf(',');
+  const type = data.slice(5, comma).split(';')[0];
+  const binary = atob(data.slice(comma + 1));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type });
+}
+
+// Read legacy data and replace it in the same transaction, so a concurrent
+// progress update or deletion cannot be overwritten by a stale copy.
+async function writeBook(db: IDBPDatabase<BookeraDB>, id: string, imported?: Book) {
+  const tx = db.transaction(['books', 'book_chapters', 'book_chapter_items', 'book_images'], 'readwrite');
+  const books = tx.objectStore('books');
+  const legacy = tx.objectStore('book_chapters');
+  const items = tx.objectStore('book_chapter_items');
+  const blobs = tx.objectStore('book_images');
+  try {
+    const source = imported ?? await books.get(id);
+    if (!source || (!imported && source.chapterMetas)) return source;
+    const { images, coverUrl, ...book } = source;
+    const chapters = imported || book.chapters?.length ? book.chapters : await legacy.get(id) ?? [];
+    const assets = new Map(Object.entries(images ?? {}));
+    const chapterMetas = chapters.map(({ id, title, order, images }) => {
+      for (const [key, data] of Object.entries(images ?? {})) {
+        if (!assets.has(key)) assets.set(key, data);
+      }
+      return { id, title, order };
+    });
+
+    const meta: Book = { ...book, chapters: [], chapterMetas, totalChapters: chapters.length };
+    if (coverUrl?.startsWith('data:')) {
+      let key = [...assets].find(([, data]) => data === coverUrl)?.[0];
+      if (!key) {
+        key = 'cover';
+        while (assets.has(key)) key += '_';
+        assets.set(key, coverUrl);
+      }
+      meta.coverImageKey = key;
+    } else if (coverUrl) {
+      meta.coverUrl = coverUrl;
+    }
+
+    await items.delete(bookRange(id));
+    await blobs.delete(bookRange(id));
+    for (const [key, data] of assets) {
+      await blobs.put(imageBlob(data), `${id}::${key}`);
+    }
+    for (const [index, { images, ...chapter }] of chapters.entries()) {
+      await items.put(chapter, `${id}::${index}`);
+    }
+    await books.put(meta);
+    await legacy.delete(id);
+    await tx.done;
+    return meta;
+  } catch (error) {
+    // A synchronous decode error must also roll back earlier writes.
+    try { tx.abort(); } catch { /* Already aborted by IndexedDB. */ }
+    await tx.done.catch(() => {});
+    throw error;
   }
-
-  const chapters = await db.get('book_chapters', id);
-  return {
-    ...book,
-    chapters: chapters || [],
-  };
 }
 
 export async function saveBook(book: Book): Promise<void> {
-  const db = await getDB();
-  const chapters = book.chapters || [];
-  const lightweightBook: Book = {
-    ...book,
-    chapters: [],
-  };
+  await writeBook(await getDB(), book.id, book);
+}
 
-  const tx = db.transaction(['books', 'book_chapters'], 'readwrite');
-  await tx.objectStore('books').put(lightweightBook);
-  await tx.objectStore('book_chapters').put(chapters, book.id);
-  await tx.done;
+export async function getBookMeta(bookId: string): Promise<Book | undefined> {
+  const db = await getDB();
+  const book = await db.get('books', bookId);
+  if (!book || book.chapterMetas) return book;
+  return writeBook(db, bookId);
+}
+
+export async function getChapter(bookId: string, chapterIndex: number): Promise<Chapter | undefined> {
+  const db = await getDB();
+  const key = `${bookId}::${chapterIndex}`;
+  const chapter = await db.get('book_chapter_items', key);
+  if (chapter) return chapter;
+  const book = await getBookMeta(bookId);
+  if (book?.chapterMetas?.[chapterIndex]) return db.get('book_chapter_items', key);
+}
+
+export async function getBookImageBlob(bookId: string, imageKey: string): Promise<Blob | undefined> {
+  const db = await getDB();
+  return db.get('book_images', `${bookId}::${imageKey}`);
+}
+
+export async function searchBookText(bookId: string, query: string, maxResults = 100, signal?: AbortSignal) {
+  const matches: Array<{
+    chapterIndex: number; chapterId: string; chapterTitle: string; paragraphIndex: number; snippet: string;
+  }> = [];
+  const needle = query.trim().toLowerCase();
+  if (!needle || maxResults <= 0) return matches;
+  const book = await getBookMeta(bookId);
+  if (!book) return matches;
+  const db = await getDB();
+  const store = db.transaction('book_chapter_items').store;
+  // String keys sort 10 before 2. Fetch by index to preserve reading order.
+  for (let chapterIndex = 0; chapterIndex < book.totalChapters; chapterIndex++) {
+    if (signal?.aborted) break;
+    const chapter = await store.get(`${bookId}::${chapterIndex}`);
+    if (!chapter) continue;
+    for (const [paragraphIndex, text] of chapter.content.entries()) {
+      if (text.startsWith('[IMG:') && text.endsWith(']')) continue;
+      const pos = text.toLowerCase().indexOf(needle);
+      if (pos < 0) continue;
+      const snippet = text.slice(Math.max(0, pos - 60), pos + needle.length + 60);
+      matches.push({ chapterIndex, chapterId: chapter.id, chapterTitle: chapter.title, paragraphIndex, snippet });
+      if (matches.length >= maxResults) return matches;
+    }
+  }
+  return matches;
+}
+
+// Compatibility API for callers that explicitly need an entire book.
+export async function getBookWithChapters(id: string): Promise<Book | undefined> {
+  const book = await getBookMeta(id);
+  if (!book) return undefined;
+  const db = await getDB();
+  const images: Record<string, Blob> = Object.create(null);
+  let cursor = await db.transaction('book_images').store.openCursor(bookRange(id));
+  while (cursor) {
+    images[cursor.key.slice(id.length + 2)] = cursor.value;
+    cursor = await cursor.continue();
+  }
+  const chapters: Chapter[] = [];
+  for (let i = 0; i < book.totalChapters; i++) {
+    const chapter = await getChapter(id, i);
+    if (chapter) chapters.push(chapter);
+  }
+  return { ...book, chapters, images };
 }
 
 export async function deleteBook(id: string): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction(['books', 'book_chapters', 'bookmarks'], 'readwrite');
+  const tx = db.transaction(['books', 'book_chapters', 'book_chapter_items', 'book_images', 'bookmarks'], 'readwrite');
   await tx.objectStore('books').delete(id);
   await tx.objectStore('book_chapters').delete(id);
+  await tx.objectStore('book_chapter_items').delete(bookRange(id));
+  await tx.objectStore('book_images').delete(bookRange(id));
 
   const bookmarkIndex = tx.objectStore('bookmarks').index('by-book');
   let cursor = await bookmarkIndex.openCursor(IDBKeyRange.only(id));
@@ -122,22 +242,19 @@ export async function updateReadingProgress(
   paragraphIndex: number
 ): Promise<void> {
   const db = await getDB();
-  const book = await db.get('books', bookId);
-  if (!book) return;
-
-  book.currentChapterId = chapterId;
-  book.currentChapterIndex = chapterIndex;
-  book.scrollPercentage = scrollPercentage;
-  book.currentParagraphIndex = paragraphIndex;
-  book.lastReadTimestamp = Date.now();
-
-  // Ensure we only write lightweight metadata
-  if (book.chapters && book.chapters.length > 0) {
-    await db.put('book_chapters', book.chapters, bookId);
-    book.chapters = [];
+  const tx = db.transaction('books', 'readwrite');
+  const book = await tx.store.get(bookId);
+  if (book) {
+    await tx.store.put({
+      ...book,
+      currentChapterId: chapterId,
+      currentChapterIndex: chapterIndex,
+      scrollPercentage: Math.max(0, Math.min(100, scrollPercentage)),
+      currentParagraphIndex: paragraphIndex,
+      lastReadTimestamp: Date.now(),
+    });
   }
-
-  await db.put('books', book);
+  await tx.done;
 }
 
 export async function getBookmarksForBook(bookId: string): Promise<Bookmark[]> {

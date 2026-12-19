@@ -1,10 +1,96 @@
-import React, { useEffect } from 'react';
-import { X, ChevronDown, Globe, RotateCcw } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { X, ChevronDown, Globe, RotateCcw, Download, ExternalLink, RefreshCw } from 'lucide-react';
+import { version } from '../../package.json';
+import { checkLatestRelease, GITHUB_RELEASES_URL, openDownloadUrl, ReleaseCheckError, type ReleaseCheckResult } from '../services/githubUpdate';
 import { ReaderSettings, ThemePreset, THEME_PALETTES, DEFAULT_SETTINGS, Language } from '../types/book';
 import { Toggle } from './UI/Toggle';
 import { Slider } from './UI/Slider';
 import { SegmentedControl } from './UI/SegmentedControl';
 import { t, TranslationKey } from '../services/i18n';
+
+export function validHex(value: string) {
+  if (/^#?[0-9a-f]{6}$/i.test(value)) return '#' + value.replace(/^#/, '');
+}
+
+function HexInput({ value, onChange }: { value: string; onChange: (color: string) => void }) {
+  const [draft, setDraft] = useState(value.slice(1));
+  useEffect(() => setDraft(value.slice(1)), [value]);
+  return (
+    <input
+      type="text"
+      value={draft}
+      maxLength={7}
+      onBlur={() => setDraft(value.slice(1))}
+      onChange={e => {
+        const raw = e.target.value;
+        setDraft(raw.replace(/^#/, ''));
+        const color = validHex(raw);
+        if (color) onChange(color);
+      }}
+      className="w-full min-w-0 bg-transparent text-xs font-mono text-neutral-200 lowercase focus:outline-none"
+    />
+  );
+}
+
+const themeList = (Object.keys(THEME_PALETTES) as ThemePreset[]).map(preset => ({
+  preset, ...THEME_PALETTES[preset],
+}));
+
+function AppUpdates({ language }: { language: Language }) {
+  const [checking, setChecking] = useState(false);
+  const [release, setRelease] = useState<ReleaseCheckResult>();
+  const [error, setError] = useState<TranslationKey>();
+
+  const check = async () => {
+    setChecking(true);
+    setError(undefined);
+    setRelease(undefined);
+    try {
+      setRelease(await checkLatestRelease(version));
+    } catch (cause) {
+      const code = cause instanceof ReleaseCheckError ? cause.code : undefined;
+      setError(code === 'offline' ? 'updateOffline' : code === 'rate_limit' ? 'updateLimited' : 'updateFailed');
+    } finally {
+      setChecking(false);
+    }
+  };
+
+  const apk = release?.hasUpdate && release.apkDownloadUrl;
+  const linkLabel = t(apk ? 'downloadApk' : 'viewReleases', language);
+  return (
+    <section className="pt-3">
+      <div className="flex items-center justify-between gap-3">
+        <h3 className="font-semibold">{t('appUpdates', language)}</h3>
+        <span title={t('currentVersion', language)} className="rounded bg-[#282a33] px-2 py-1 text-xs font-mono">
+          v{version}
+        </span>
+      </div>
+      <button type="button" disabled={checking} onClick={check} aria-label={t('checkUpdates', language)}
+        className="mt-2 w-full flex items-center justify-center gap-2 rounded-lg bg-[#24262e] border border-[#343743] min-h-11 text-sm disabled:opacity-60">
+        <RefreshCw size={16} className={checking ? 'animate-spin' : ''} />
+        {t(checking ? 'checkingUpdates' : 'checkUpdates', language)}
+      </button>
+      <div role="status" className="text-sm text-neutral-300">
+        {error && <p className="pt-2">{t(error, language)}</p>}
+        {release && (
+          <p className="pt-2">
+            {release.hasUpdate
+              ? t('updateAvailable', language, { version: release.latestVersion })
+              : t(release.releaseName ? 'upToDate' : 'noReleases', language)}
+          </p>
+        )}
+      </div>
+      {(release || error) && (
+        <button type="button" aria-label={linkLabel}
+          onClick={() => openDownloadUrl(apk || release?.releasePageUrl || GITHUB_RELEASES_URL)}
+          className="flex items-center gap-2 min-h-11 text-blue-400 font-medium text-left">
+          {apk ? <Download size={16} /> : <ExternalLink size={16} />}
+          {linkLabel}
+        </button>
+      )}
+    </section>
+  );
+}
 
 interface RanobeSettingsModalProps {
   isOpen: boolean;
@@ -43,34 +129,6 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
       customTextColor: palette.text,
     });
   };
-
-  const normalizeHexInput = (raw: string): string => {
-    const cleaned = raw.replace(/[^0-9a-fA-F]/g, '').slice(0, 6);
-    return '#' + cleaned;
-  };
-
-  const handleCustomBgChange = (color: string) => {
-    onUpdateSettings({
-      ...settings,
-      customBgColor: normalizeHexInput(color),
-    });
-  };
-
-  const handleCustomTextChange = (color: string) => {
-    onUpdateSettings({
-      ...settings,
-      customTextColor: normalizeHexInput(color),
-    });
-  };
-
-  const themeList: { preset: ThemePreset; bg: string; text: string }[] = [
-    { preset: 'white', bg: '#ffffff', text: '#000000' },
-    { preset: 'light', bg: '#e5e7eb', text: '#111827' },
-    { preset: 'sepia', bg: '#fbf0d9', text: '#3c2c1e' },
-    { preset: 'parchment', bg: '#e8d8b8', text: '#34251a' },
-    { preset: 'slate', bg: '#18181b', text: '#c8c2b8' },
-    { preset: 'black', bg: '#0a0a0a', text: '#bdbdbd' },
-  ];
 
   return (
     <div
@@ -115,6 +173,8 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
               onChange={(val) => update('language', val as Language)}
             />
           </div>
+
+          <AppUpdates language={settings.language} />
 
           {/* Reset Action */}
           <div className="pt-3">
@@ -164,7 +224,7 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
                     <input
                       type="color"
                       value={settings.customBgColor.startsWith('#') && settings.customBgColor.length === 7 ? settings.customBgColor : '#141414'}
-                      onChange={(e) => handleCustomBgChange(e.target.value)}
+                      onChange={(e) => update('customBgColor', e.target.value)}
                       className="absolute inset-0 w-[150%] h-[150%] -top-1/4 -left-1/4 cursor-pointer opacity-0"
                     />
                     <div
@@ -174,13 +234,7 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
                   </label>
                   <div className="flex items-center flex-1 min-w-0 bg-[#18191d] border border-[#343743] rounded px-2 py-1 focus-within:border-[#2196f3]">
                     <span className="text-xs font-mono text-neutral-500 select-none mr-0.5">#</span>
-                    <input
-                      type="text"
-                      value={settings.customBgColor.replace(/^#/, '')}
-                      maxLength={7}
-                      onChange={(e) => handleCustomBgChange(e.target.value)}
-                      className="w-full min-w-0 bg-transparent text-xs font-mono text-neutral-200 lowercase focus:outline-none"
-                    />
+                    <HexInput value={settings.customBgColor} onChange={value => update('customBgColor', value)} />
                   </div>
                 </div>
               </div>
@@ -192,7 +246,7 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
                     <input
                       type="color"
                       value={settings.customTextColor.startsWith('#') && settings.customTextColor.length === 7 ? settings.customTextColor : '#dddddd'}
-                      onChange={(e) => handleCustomTextChange(e.target.value)}
+                      onChange={(e) => update('customTextColor', e.target.value)}
                       className="absolute inset-0 w-[150%] h-[150%] -top-1/4 -left-1/4 cursor-pointer opacity-0"
                     />
                     <div
@@ -202,13 +256,7 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
                   </label>
                   <div className="flex items-center flex-1 min-w-0 bg-[#18191d] border border-[#343743] rounded px-2 py-1 focus-within:border-[#2196f3]">
                     <span className="text-xs font-mono text-neutral-500 select-none mr-0.5">#</span>
-                    <input
-                      type="text"
-                      value={settings.customTextColor.replace(/^#/, '')}
-                      maxLength={7}
-                      onChange={(e) => handleCustomTextChange(e.target.value)}
-                      className="w-full min-w-0 bg-transparent text-xs font-mono text-neutral-200 lowercase focus:outline-none"
-                    />
+                    <HexInput value={settings.customTextColor} onChange={value => update('customTextColor', value)} />
                   </div>
                 </div>
               </div>
@@ -277,6 +325,23 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
           {/* Toggles */}
           <div className="pt-3 space-y-2">
             <Toggle
+              label={t('keepScreenOn', settings.language)}
+              checked={settings.keepScreenOn}
+              onChange={val => update('keepScreenOn', val)}
+            />
+            <Toggle
+              label={t('volumeKeyNavigation', settings.language)}
+              checked={settings.volumeKeyNavigation}
+              onChange={val => update('volumeKeyNavigation', val)}
+            />
+            {settings.volumeKeyNavigation && (
+              <Toggle
+                label={t('volumeKeyInvert', settings.language)}
+                checked={settings.volumeKeyInvert}
+                onChange={val => update('volumeKeyInvert', val)}
+              />
+            )}
+            <Toggle
               label={t('disableImagesOpt', settings.language)}
               description={t('disableImagesDesc', settings.language)}
               checked={settings.disableImages}
@@ -332,7 +397,7 @@ export const RanobeSettingsModal: React.FC<RanobeSettingsModalProps> = ({
         </div>
 
         {/* Footer */}
-        <div className="p-4 border-t border-[#2c2e36] bg-[#141518] flex justify-end">
+        <div style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }} className="p-4 border-t border-[#2c2e36] bg-[#141518] flex justify-end">
           <button
             type="button"
             onClick={onClose}

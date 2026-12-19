@@ -1,3 +1,5 @@
+import { chapterRegex, walkContent } from './chapter';
+import { decodeTextBuffer } from '../encoding';
 import JSZip from 'jszip';
 import { Book, Chapter, Language } from '../../types/book';
 import { t } from '../i18n';
@@ -7,82 +9,75 @@ export async function parseEpubFile(
   fileData: ArrayBuffer,
   checkCancelled?: () => boolean,
   onProgress?: (current: number, total: number) => void,
-  lang: Language = 'uk'
+  lang: Language = 'uk',
+  parser = new DOMParser()
 ): Promise<Book> {
   const zip = await JSZip.loadAsync(fileData);
 
   // 1. Find rootfile in container.xml
-  const containerXml = await zip.file('META-INF/container.xml')?.async('text');
+  const containerXml = await zip.file('META-INF/container.xml')?.async('arraybuffer').then(decodeTextBuffer);
   if (!containerXml) {
     throw new Error(t('errEpubNoContainer', lang));
   }
 
-  const parser = new DOMParser();
   const containerDoc = parser.parseFromString(containerXml, 'text/xml');
   const rootfileEl = containerDoc.querySelector('rootfile');
-  const opfPath = rootfileEl?.getAttribute('full-path');
+  const opfPath = resolvePath('', rootfileEl?.getAttribute('full-path') || '');
   if (!opfPath) {
     throw new Error(t('errEpubNoFullPath', lang));
   }
 
-  const opfDir = opfPath.includes('/') ? opfPath.substring(0, opfPath.lastIndexOf('/') + 1) : '';
+  function resolvePath(base: string, href: string) {
+    const parts = href.startsWith('/') ? [] : base.split('/').slice(0, -1);
+    let path = href.split(/[?#]/)[0];
+    try {
+      path = decodeURIComponent(path);
+    } catch {
+      // Some archives contain literal percent signs.
+    }
+    for (const part of path.split('/')) {
+      if (part === '..') parts.pop();
+      else if (part && part !== '.') parts.push(part);
+    }
+    return parts.join('/');
+  }
 
   // 2. Read OPF file
-  const opfXml = await zip.file(opfPath)?.async('text');
+  const opfXml = await zip.file(opfPath)?.async('arraybuffer').then(decodeTextBuffer);
   if (!opfXml) {
     throw new Error(t('errEpubOpfFail', lang, { path: opfPath }));
   }
 
   const opfDoc = parser.parseFromString(opfXml, 'text/xml');
 
-  // Metadata
-  const title = opfDoc.querySelector('metadata > title, metadata > dc\\:title')?.textContent?.trim() ||
-    fileName.replace(/\.[^/.]+$/, "");
-  const author = opfDoc.querySelector('metadata > creator, metadata > dc\\:creator')?.textContent?.trim() ||
-    t('unknownAuthor', lang);
+  const metadata = Array.from(opfDoc.querySelector('metadata')?.children ?? []);
+  const field = (name: string) => metadata.find(el => el.localName.split(':').pop() === name)?.textContent?.trim();
+  const title = field('title') || fileName.replace(/\.[^/.]+$/, '');
+  const author = field('creator') || t('unknownAuthor', lang);
 
   // Manifest items map: id -> { href, mediaType }
-  const manifest: Record<string, { href: string; mediaType: string }> = {};
+  const manifest: Record<string, { href: string; mediaType: string }> = Object.create(null);
+  let coverId = '';
   const itemEls = opfDoc.querySelectorAll('manifest > item');
   itemEls.forEach((el) => {
     const id = el.getAttribute('id');
     const href = el.getAttribute('href');
     const mediaType = el.getAttribute('media-type');
     if (id && href && mediaType) {
-      manifest[id] = { href, mediaType };
+      manifest[id] = { href: resolvePath(opfPath, href), mediaType };
+      if (el.getAttribute('properties')?.split(/\s+/).includes('cover-image')) coverId = id;
     }
   });
 
-  // Extract cover image if available
-  let coverUrl: string | undefined = undefined;
-  const coverMeta = opfDoc.querySelector('metadata > meta[name="cover"]');
-  const coverId = coverMeta?.getAttribute('content') || 'cover' || 'cover-image';
-  const coverItem = manifest[coverId] || Object.values(manifest).find(m => m.href.toLowerCase().includes('cover'));
-
-  if (coverItem) {
-    const fullCoverPath = opfDir + coverItem.href;
-    const coverFile = zip.file(fullCoverPath) || zip.file(coverItem.href);
-    if (coverFile) {
-      const base64 = await coverFile.async('base64');
-      coverUrl = `data:${coverItem.mediaType};base64,${base64}`;
-    }
+  const images: Record<string, string> = Object.create(null);
+  for (const { href, mediaType } of Object.values(manifest)) {
+    if (!mediaType.startsWith('image/') || images[href]) continue;
+    const file = zip.file(href);
+    if (file) images[href] = 'data:' + mediaType + ';base64,' + await file.async('base64');
   }
-
-  // Pre-load images to map for chapter inline references
-  const imagesMap: Record<string, string> = {};
-  for (const item of Object.values(manifest)) {
-    if (item.mediaType.startsWith('image/')) {
-      const fullImgPath = opfDir + item.href;
-      const imgFile = zip.file(fullImgPath) || zip.file(item.href);
-      if (imgFile) {
-        const base64 = await imgFile.async('base64');
-        imagesMap[item.href] = `data:${item.mediaType};base64,${base64}`;
-        // Also map just filename
-        const fn = item.href.split('/').pop();
-        if (fn) imagesMap[fn] = `data:${item.mediaType};base64,${base64}`;
-      }
-    }
-  }
+  coverId ||= opfDoc.querySelector('metadata > meta[name="cover"]')?.getAttribute('content') || 'cover';
+  const cover = manifest[coverId] || manifest['cover-image'];
+  const coverUrl = images[cover?.href] || Object.entries(images).find(([path]) => /cover/i.test(path))?.[1];
 
   // 3. Spine (reading order)
   const spineItems = opfDoc.querySelectorAll('spine > itemref');
@@ -93,21 +88,18 @@ export async function parseEpubFile(
     if (checkCancelled && checkCancelled()) {
       throw new DOMException('Scanning cancelled by user', 'AbortError');
     }
-    if (onProgress && i % 3 === 0) {
+    if (onProgress && (i % 3 === 0 || i === spineItems.length - 1)) {
       onProgress(i + 1, spineItems.length);
     }
     const idref = spineItems[i].getAttribute('idref');
     if (!idref || !manifest[idref]) continue;
 
     const href = manifest[idref].href;
-    const fullChapterPath = opfDir + href;
-    const chapterFile = zip.file(fullChapterPath) || zip.file(href);
+    const chapterFile = zip.file(href);
     if (!chapterFile) continue;
 
-    const chapterHtml = await chapterFile.async('text');
+    const chapterHtml = decodeTextBuffer(await chapterFile.async('arraybuffer'));
     const doc = parser.parseFromString(chapterHtml, 'text/html');
-
-    const chapterRegex = /^\s*(?:глава|розділ|том|часть|частина|chapter|act|акт|эпизод|інтерлюдія|интерлюдия|пролог|эпилог|епілог)\s*[\dIVXLCDM.:\s_-]*/i;
 
     const isEnglish = /[a-zA-Z]{4,}/.test(title);
     const defaultPrefix = isEnglish ? 'Chapter' : t('chapter', lang);
@@ -115,55 +107,27 @@ export async function parseEpubFile(
     chapterTitle = chapterTitle.replace(/\s+/g, ' ').substring(0, 80);
 
     let paragraphs: string[] = [];
-    const elements = doc.querySelectorAll('p, h1, h2, h3, h4, blockquote, img');
-
-    elements.forEach((el) => {
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'img') {
-        const src = el.getAttribute('src');
-        if (src) {
-          const fn = src.split('/').pop() || '';
-          if (imagesMap[fn] || imagesMap[src]) {
-            paragraphs.push(`[IMG:${fn}]`);
-          }
-        }
-      } else {
-        const text = el.textContent?.trim();
-        if (text && text.length > 0) {
-          const isHeading =
-            (tag === 'h1' || tag === 'h2' || chapterRegex.test(text)) &&
-            text.length < 100 &&
-            !text.includes(',') &&
-            !text.endsWith('.');
-
-          if (isHeading && paragraphs.length > 0) {
-            chapters.push({
-              id: `ch_${chIndex}`,
-              title: chapterTitle,
-              order: chIndex,
-              content: [...paragraphs],
-              images: imagesMap,
-            });
-            chIndex++;
-            paragraphs = [];
-            chapterTitle = text.replace(/\s+/g, ' ').substring(0, 80);
-          } else {
-            paragraphs.push(text);
-          }
-        }
-      }
-    });
-
-    if (paragraphs.length > 0) {
-      chapters.push({
-        id: `ch_${chIndex}`,
-        title: chapterTitle,
-        order: chIndex,
-        content: paragraphs,
-        images: imagesMap,
-      });
+    function finish() {
+      if (!paragraphs.length) return;
+      chapters.push({ id: 'ch_' + chIndex, title: chapterTitle, order: chIndex, content: paragraphs });
       chIndex++;
+      paragraphs = [];
     }
+
+    walkContent(doc.querySelector('body') || doc.documentElement, (text, heading) => {
+      if (heading || (text.length < 100 && chapterRegex.test(text))) {
+        finish();
+        chapterTitle = text.slice(0, 80);
+      } else {
+        paragraphs.push(text);
+      }
+    }, el => {
+      const src = el.getAttribute('src') || el.getAttribute('href') || el.getAttribute('xlink:href');
+      if (!src) return;
+      const key = resolvePath(href, src);
+      if (images[key]) paragraphs.push('[IMG:' + key + ']');
+    });
+    finish();
   }
 
   if (chapters.length === 0) {
@@ -182,6 +146,7 @@ export async function parseEpubFile(
     title,
     author,
     coverUrl,
+    images,
     format: 'epub',
     totalChapters: chapters.length,
     currentChapterId: chapters[0].id,

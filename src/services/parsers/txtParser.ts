@@ -1,12 +1,13 @@
+import { chapterRegex } from './chapter';
 import { Book, Chapter, Language } from '../../types/book';
 import { t } from '../i18n';
 
-export function parseTxtContent(fileName: string, content: string, lang: Language = 'uk'): Book {
+export function parseTxtContent(
+  fileName: string, content: string, lang: Language = 'uk',
+  onProgress?: (current: number, total: number) => void
+): Book {
   const lines = content.split(/\r?\n/);
   const title = fileName.replace(/\.[^/.]+$/, "");
-  
-  // Chapter detection patterns for light novels, web novels, books
-  const chapterRegex = /^\s*(?:глава|розділ|том|часть|частина|chapter|act|акт|эпизод|інтерлюдія|интерлюдия|пролог|эпилог|епілог)\s*[\dIVXLCDM.:\s_-]*/i;
   
   const isEnglish = /[a-zA-Z]{4,}/.test(title + ' ' + content.slice(0, 500));
   const defaultPrefix = isEnglish ? 'Chapter' : t('chapter', lang);
@@ -17,6 +18,7 @@ export function parseTxtContent(fileName: string, content: string, lang: Languag
   let chapterIndex = 1;
 
   for (let i = 0; i < lines.length; i++) {
+    if (i % 500 === 0 || i === lines.length - 1) onProgress?.(i + 1, lines.length);
     const line = lines[i].trim();
     if (!line) continue;
 

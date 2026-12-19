@@ -1,0 +1,97 @@
+name: Release Bookera APK
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Optional release tag (e.g. v1.1.0). Leave empty for auto version.
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Resolve release version and tag
+        id: meta
+        run: |
+          BASE_VER=$(node -p "require('./package.json').version")
+          BASE_MAJOR_MINOR=$(echo "$BASE_VER" | awk -F. '{print $1"."$2}')
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" && -n "${{ inputs.tag }}" ]]; then
+            TAG="${{ inputs.tag }}"
+            VER="${TAG#v}"
+          elif [[ "${{ github.ref_type }}" == "tag" ]]; then
+            TAG="${{ github.ref_name }}"
+            VER="${TAG#v}"
+          else
+            VER="${BASE_MAJOR_MINOR}.${{ github.run_number }}"
+            TAG="v${VER}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "Release tag: ${TAG} (version: ${VER})"
+
+      - run: npm ci
+      - run: npm test
+
+      - name: Stamp version for build
+        run: npm version --no-git-tag-version --allow-same-version "${{ steps.meta.outputs.version }}"
+
+      - run: npm run sync
+
+      - name: Build APK
+        working-directory: android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [[ -n "$KEYSTORE" ]]; then
+            store="$RUNNER_TEMP/bookera.keystore"
+            printf '%s' "$KEYSTORE" | base64 --decode > "$store"
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$store" \
+              -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+            cp app/build/outputs/apk/release/app-release.apk ../Bookera.apk
+          else
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk ../Bookera.apk
+          fi
+
+      - name: Publish GitHub Release with Bookera.apk
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: Bookera ${{ steps.meta.outputs.tag }}
+          files: Bookera.apk
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          make_latest: true

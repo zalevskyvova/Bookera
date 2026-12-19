@@ -1,11 +1,14 @@
 export type Language = 'uk' | 'en' | 'ru';
 
-export interface Chapter {
+export interface ChapterMeta {
   id: string;
   title: string;
   order: number;
+}
+
+export interface Chapter extends ChapterMeta {
   content: string[]; // List of paragraphs (plain text or [IMG:key])
-  images?: Record<string, string>; // Inline base64 images extracted for this chapter
+  images?: Record<string, string>; // Legacy v1/v2 data
 }
 
 export interface Bookmark {
@@ -22,7 +25,8 @@ export interface Book {
   id: string;
   title: string;
   author: string;
-  coverUrl?: string; // base64 data URL
+  coverUrl?: string; // Import or legacy data URL
+  coverImageKey?: string;
   format: 'fb2' | 'epub' | 'txt' | 'pdf';
   totalChapters: number;
   currentChapterId: string;
@@ -32,6 +36,13 @@ export interface Book {
   lastReadTimestamp: number;
   addedTimestamp: number;
   chapters: Chapter[];
+  chapterMetas?: ChapterMeta[];
+  images?: Record<string, Blob | string>;
+}
+
+export function calculateBookProgress(currentChapterIndex: number, scrollPercentage: number, totalChapters: number): number {
+  if (totalChapters <= 0) return 0;
+  return Math.min(100, Math.max(0, (currentChapterIndex * 100 + scrollPercentage) / totalChapters));
 }
 
 export type ThemePreset = 'white' | 'light' | 'sepia' | 'parchment' | 'slate' | 'black';
@@ -46,6 +57,9 @@ export interface ReaderSettings {
   menuTrigger: 'tap' | 'scroll'; // "Показать или скрыть меню: Нажатием | Скроллом"
   fontFamily: 'default' | 'serif' | 'sans-serif' | 'georgia' | 'pt-serif' | 'monospace';
   disableImages: boolean; // "Отключить изображения для экономии трафика"
+  keepScreenOn: boolean;
+  volumeKeyNavigation: boolean;
+  volumeKeyInvert: boolean;
   hideChapterHeader: boolean; // "Отключить номер и название главы"
   fontSize: number; // in px, e.g. 16
   lineHeight: number; // multiplier, e.g. 1.6
@@ -72,6 +86,9 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
   menuTrigger: 'tap',
   fontFamily: 'default',
   disableImages: false,
+  keepScreenOn: false,
+  volumeKeyNavigation: false,
+  volumeKeyInvert: false,
   hideChapterHeader: false,
   fontSize: 16,
   lineHeight: 1.6,

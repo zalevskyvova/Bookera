@@ -3,6 +3,11 @@ import { X, ZoomIn, ZoomOut, RotateCcw } from 'lucide-react';
 import { Language } from '../types/book';
 import { t } from '../services/i18n';
 
+export function clampPan(offset: number, size: number, viewport: number, scale: number) {
+  const max = Math.max(0, (size * scale - viewport) / 2);
+  return Math.min(max, Math.max(-max, offset));
+}
+
 interface ImageViewerModalProps {
   src: string | null;
   language?: Language;
@@ -14,6 +19,9 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
 
+  const imageRef = useRef<HTMLImageElement>(null);
+  const touchTime = useRef(0);
+  const moved = useRef(false);
   const dragStartRef = useRef({ x: 0, y: 0 });
   const lastPositionRef = useRef({ x: 0, y: 0 });
   const initialPinchDistanceRef = useRef<number | null>(null);
@@ -42,6 +50,26 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
     return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 0 }).format(scale);
   }, [scale, language]);
 
+  const move = React.useCallback((x: number, y: number) => {
+    const img = imageRef.current;
+    const viewport = img?.parentElement;
+    if (!img || !viewport) return;
+    const next = {
+      x: clampPan(x, img.offsetWidth, viewport.clientWidth, scale),
+      y: clampPan(y, img.offsetHeight, viewport.clientHeight, scale),
+    };
+    lastPositionRef.current = next;
+    setPosition(next);
+  }, [scale]);
+
+  React.useLayoutEffect(() => {
+    if (!src) return;
+    const adjust = () => move(lastPositionRef.current.x, lastPositionRef.current.y);
+    adjust();
+    window.addEventListener('resize', adjust);
+    return () => window.removeEventListener('resize', adjust);
+  }, [src, move]);
+
   if (!src) return null;
 
   const clampScale = (val: number) => Math.min(Math.max(val, 1), 5);
@@ -53,14 +81,7 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
 
   const handleZoomOut = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setScale((prev) => {
-      const next = clampScale(prev - 0.5);
-      if (next === 1) {
-        setPosition({ x: 0, y: 0 });
-        lastPositionRef.current = { x: 0, y: 0 };
-      }
-      return next;
-    });
+    setScale(prev => clampScale(prev - 0.5));
   };
 
   const handleReset = (e: React.MouseEvent) => {
@@ -79,6 +100,8 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
   const handleTouchStart = (e: React.TouchEvent) => {
     e.stopPropagation();
 
+    touchTime.current = Date.now();
+    moved.current = e.touches.length > 1;
     if (e.touches.length === 2) {
       setIsDragging(false);
       initialPinchDistanceRef.current = getDistance(e.touches);
@@ -117,6 +140,8 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
   const handleTouchMove = (e: React.TouchEvent) => {
     e.stopPropagation();
 
+    moved.current = true;
+    lastTapTimeRef.current = 0;
     if (e.touches.length === 2 && initialPinchDistanceRef.current !== null) {
       const currentDistance = getDistance(e.touches);
       const ratio = currentDistance / initialPinchDistanceRef.current;
@@ -132,8 +157,7 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
     if (e.touches.length === 1 && isDragging && scale > 1) {
       const nextX = e.touches[0].clientX - dragStartRef.current.x;
       const nextY = e.touches[0].clientY - dragStartRef.current.y;
-      setPosition({ x: nextX, y: nextY });
-      lastPositionRef.current = { x: nextX, y: nextY };
+      move(nextX, nextY);
     }
   };
 
@@ -149,6 +173,7 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
 
   const handleMouseDown = (e: React.MouseEvent) => {
     e.stopPropagation();
+    moved.current = false;
     if (scale > 1) {
       setIsDragging(true);
       dragStartRef.current = {
@@ -161,10 +186,10 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
   const handleMouseMove = (e: React.MouseEvent) => {
     if (!isDragging || scale <= 1) return;
     e.stopPropagation();
+    moved.current = true;
     const nextX = e.clientX - dragStartRef.current.x;
     const nextY = e.clientY - dragStartRef.current.y;
-    setPosition({ x: nextX, y: nextY });
-    lastPositionRef.current = { x: nextX, y: nextY };
+    move(nextX, nextY);
   };
 
   const handleMouseUp = (e: React.MouseEvent) => {
@@ -175,14 +200,7 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
   const handleWheel = (e: React.WheelEvent) => {
     e.stopPropagation();
     const delta = e.deltaY < 0 ? 0.35 : -0.35;
-    setScale((prev) => {
-      const next = clampScale(prev + delta);
-      if (next === 1) {
-        setPosition({ x: 0, y: 0 });
-        lastPositionRef.current = { x: 0, y: 0 };
-      }
-      return next;
-    });
+    setScale(prev => clampScale(prev + delta));
   };
 
   return (
@@ -191,14 +209,14 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
       aria-modal="true"
       aria-label={t('illustration', language)}
       className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex flex-col select-none overflow-hidden animate-in fade-in duration-150"
-      onClick={onClose}
+      onClick={() => { if (!moved.current) onClose(); }}
       onWheel={handleWheel}
     >
       {/* Top Controls Bar */}
       <div
         className="relative z-10 flex items-center justify-between px-4 py-3 bg-[#141519]/90 border-b border-[#292b34]"
         style={{
-          marginTop: 'max(env(safe-area-inset-top, 0px), 34px)',
+          marginTop: 'var(--status-bar-height)',
         }}
         onClick={(e) => e.stopPropagation()}
       >
@@ -247,22 +265,25 @@ export const ImageViewerModal: React.FC<ImageViewerModalProps> = ({ src, languag
 
       {/* Image Viewport */}
       <div
-        className="flex-1 w-full h-full flex items-center justify-center overflow-hidden touch-none"
+        className="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden touch-none"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
       >
         <img
+          ref={imageRef}
           src={src}
           alt={t('illustration', language)}
           draggable={false}
           onClick={(e) => e.stopPropagation()}
           onDoubleClick={(e) => {
             e.stopPropagation();
+            if (moved.current || Date.now() - touchTime.current < 500) return;
             if (scale > 1) {
               setScale(1);
               setPosition({ x: 0, y: 0 });

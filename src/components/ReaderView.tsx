@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef, useCallback, memo } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, memo } from 'react';
 import {
+  Search,
   ArrowLeft,
   Bookmark as BookmarkIcon,
   Sliders,
@@ -9,45 +10,56 @@ import {
   BookmarkCheck,
   CheckCircle2,
 } from 'lucide-react';
-import { Capacitor } from '@capacitor/core';
-import { Book, Chapter, ReaderSettings, Bookmark, Language } from '../types/book';
+import { TopStatusBarSpacer, statusBarHeight } from './TopStatusBarSpacer';
+import { Book, Chapter, ReaderSettings, Bookmark, Language, calculateBookProgress } from '../types/book';
+import { BookImage } from './BookImage';
 import { RanobeSettingsModal } from './RanobeSettingsModal';
 import { BookmarksDrawer } from './BookmarksDrawer';
 import { TableOfContentsDrawer } from './TableOfContentsDrawer';
+import { nativeReader } from '../services/nativeReader';
+import { BookSearchDrawer } from './BookSearchDrawer';
 import { ImageViewerModal } from './ImageViewerModal';
 import { t } from '../services/i18n';
 import {
   updateReadingProgress,
+  getChapter,
   addBookmark,
   removeBookmark,
   getBookmarksForBook,
   saveSettings,
 } from '../services/storage';
 
+export interface ReaderActions {
+  back(): Promise<void>;
+  saveProgress(): Promise<void>;
+}
+
 interface ReaderViewProps {
+  ref?: React.Ref<ReaderActions>;
+  onSettingsChange?: (settings: ReaderSettings) => void;
   book: Book;
-  onBack: () => void;
+  onBack: () => void | Promise<void>;
   initialSettings: ReaderSettings;
 }
 
 interface ChapterBodyProps {
+  bookId: string;
   chapter: Chapter | undefined;
   hideChapterHeader: boolean;
   disableImages: boolean;
   paragraphSpacing: number;
   language: Language;
-  onBookmarkParagraph: (idx: number, text: string) => void;
   onOpenImage: (src: string) => void;
 }
 
 const ChapterBody: React.FC<ChapterBodyProps> = memo(
   ({
     chapter,
+    bookId,
     hideChapterHeader,
     disableImages,
     paragraphSpacing,
     language,
-    onBookmarkParagraph,
     onOpenImage,
   }) => {
     if (!chapter) return null;
@@ -76,17 +88,17 @@ const ChapterBody: React.FC<ChapterBodyProps> = memo(
                 );
               }
               const imgKey = paragraph.slice(5, -1);
-              const imgSrc = chapter.images?.[imgKey] || imgKey;
               return (
-                <div key={idx} className="my-6 flex justify-center">
-                  <img
-                    src={imgSrc}
+                <div key={idx} id={`p-${idx}`} className="my-6 flex justify-center">
+                  <BookImage
+                    bookId={bookId}
+                    imageKey={imgKey}
                     alt={t('illustration', language)}
                     loading="lazy"
                     decoding="async"
                     onClick={(e) => {
                       e.stopPropagation();
-                      onOpenImage(imgSrc);
+                      onOpenImage(e.currentTarget.src);
                     }}
                     className="max-w-full rounded-lg shadow-md max-h-[70vh] object-contain cursor-zoom-in active:opacity-90 transition-opacity"
                   />
@@ -100,12 +112,6 @@ const ChapterBody: React.FC<ChapterBodyProps> = memo(
                 id={`p-${idx}`}
                 data-paragraph-index={idx}
                 className="select-text"
-                onDoubleClick={(e) => {
-                  const sel = window.getSelection()?.toString().trim();
-                  if (sel && sel.length > 0) return;
-                  e.stopPropagation();
-                  onBookmarkParagraph(idx, paragraph);
-                }}
                 style={{
                   marginBottom: `${paragraphSpacing}px`,
                 }}
@@ -145,10 +151,11 @@ function findVisibleParagraphIndex(container: HTMLElement): { index: number; tex
   return { index: parsedIdx, text: chosen.textContent || '' };
 }
 
-export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSettings }) => {
+export const ReaderView: React.FC<ReaderViewProps> = ({ ref, book, onBack, initialSettings, onSettingsChange }) => {
   const [settings, setSettings] = useState<ReaderSettings>(initialSettings);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isBookmarksOpen, setIsBookmarksOpen] = useState(false);
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
   const [isTocOpen, setIsTocOpen] = useState(false);
   const [zoomedImageSrc, setZoomedImageSrc] = useState<string | null>(null);
   const [showBars, setShowBars] = useState(true);
@@ -159,14 +166,51 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
   const containerRef = useRef<HTMLDivElement>(null);
   const lastScrollY = useRef(0);
   const scrollSaveTimerRef = useRef<number | null>(null);
+  const toastTimer = useRef<number>(undefined);
+  const tapTimer = useRef<number>(undefined);
+  const tappedParagraph = useRef<string>(undefined);
+  const leaving = useRef(false);
+  const highlightTarget = useRef(false);
   const isAddingBookmarkRef = useRef(false);
 
-  const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-  const statusBarHeight = isNative
-    ? 'max(env(safe-area-inset-top, 0px), 38px)'
-    : 'env(safe-area-inset-top, 0px)';
+  const chapters = book.chapterMetas ?? book.chapters;
+  const [currentChapter, setCurrentChapter] = useState<Chapter | null>();
+  const [scrollPercentage, setScrollPercentage] = useState(book.scrollPercentage || 0);
+  const targetParagraph = useRef(book.currentParagraphIndex ?? 0);
 
-  const currentChapter: Chapter | undefined = book.chapters[currentChapterIndex];
+  useEffect(() => {
+    let cancelled = false;
+    getChapter(book.id, currentChapterIndex).then(chapter => {
+      if (!cancelled) setCurrentChapter(chapter ?? null);
+    }).catch(() => {
+      if (!cancelled) setCurrentChapter(null);
+    });
+    return () => { cancelled = true; };
+  }, [book.id, currentChapterIndex]);
+
+  const restorePosition = useCallback(() => {
+    const target = targetParagraph.current;
+    const el = document.getElementById(`p-${target}`);
+    if (target === -1) {
+      containerRef.current?.scrollTo({ top: containerRef.current.scrollHeight });
+    } else if (el && (target > 0 || highlightTarget.current)) {
+      el.scrollIntoView({ block: 'center' });
+      if (highlightTarget.current) {
+        el.animate?.([{ backgroundColor: 'rgba(250, 190, 50, .55)' }, { backgroundColor: 'transparent' }], 2000);
+      }
+    } else {
+      containerRef.current?.scrollTo({ top: 0 });
+    }
+    highlightTarget.current = false;
+    lastScrollY.current = containerRef.current?.scrollTop ?? 0;
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!currentChapter) return;
+    restorePosition();
+    const el = containerRef.current;
+    if (el && el.scrollHeight <= el.clientHeight) setShowBars(true);
+  }, [currentChapter, restorePosition]);
 
   // Load bookmarks for current book
   const loadBookmarks = useCallback(async () => {
@@ -178,7 +222,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     loadBookmarks();
   }, [loadBookmarks]);
 
-  const saveCurrentProgressSync = useCallback(() => {
+  const showToast = useCallback((msg: string) => {
+    window.clearTimeout(toastTimer.current);
+    setToastMessage(msg);
+    toastTimer.current = window.setTimeout(() => setToastMessage(null), 2200);
+  }, []);
+
+  const saveCurrentProgress = useCallback(async () => {
     if (scrollSaveTimerRef.current !== null) {
       window.clearTimeout(scrollSaveTimerRef.current);
       scrollSaveTimerRef.current = null;
@@ -188,128 +238,139 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     const maxScroll = scrollHeight - clientHeight;
     const pct = maxScroll > 0 ? (st / maxScroll) * 100 : 0;
     const { index: visiblePIndex } = findVisibleParagraphIndex(containerRef.current);
-    updateReadingProgress(book.id, currentChapter.id, currentChapterIndex, pct, visiblePIndex);
+    setScrollPercentage(pct);
+    await updateReadingProgress(book.id, currentChapter.id, currentChapterIndex, pct, visiblePIndex);
   }, [book.id, currentChapter, currentChapterIndex]);
 
   useEffect(() => {
-    return () => {
-      saveCurrentProgressSync();
+    const save = () => {
+      if (!leaving.current) saveCurrentProgress().catch(() => showToast(t('saveError', settings.language)));
     };
-  }, [saveCurrentProgressSync]);
+    const visibility = () => { if (document.hidden) save(); };
+    document.addEventListener('visibilitychange', visibility);
+    window.addEventListener('pagehide', save);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      window.removeEventListener('pagehide', save);
+    };
+  }, [saveCurrentProgress, settings.language, showToast]);
 
-  const handleBackToLibrary = () => {
-    saveCurrentProgressSync();
-    onBack();
+  useEffect(() => () => {
+    if (scrollSaveTimerRef.current !== null) window.clearTimeout(scrollSaveTimerRef.current);
+    window.clearTimeout(toastTimer.current);
+    window.clearTimeout(tapTimer.current);
+  }, []);
+
+  const handleBackToLibrary = async () => {
+    if (leaving.current) return;
+    leaving.current = true;
+    try {
+      await saveCurrentProgress();
+      await onBack();
+    } catch {
+      leaving.current = false;
+      showToast(t('saveError', settings.language));
+    }
   };
 
-  const toggleBars = useCallback(() => {
-    setShowBars((prev) => {
-      const next = !prev;
-      // Compensate scrollTop when top bar collapses or expands so visible text remains perfectly stable
-      if (containerRef.current) {
-        const delta = 52;
-        if (!next) {
-          containerRef.current.scrollTop += delta;
-        } else {
-          containerRef.current.scrollTop = Math.max(0, containerRef.current.scrollTop - delta);
-        }
-      }
-      return next;
-    });
-  }, []);
+  React.useImperativeHandle(ref, () => ({
+    saveProgress: saveCurrentProgress,
+    async back() {
+      if (zoomedImageSrc) setZoomedImageSrc(null);
+      else if (isSearchOpen) setIsSearchOpen(false);
+      else if (isTocOpen) setIsTocOpen(false);
+      else if (isBookmarksOpen) setIsBookmarksOpen(false);
+      else if (isSettingsOpen) setIsSettingsOpen(false);
+      else await handleBackToLibrary();
+    },
+  }));
+
+  useEffect(() => {
+    if (!settings.keepScreenOn) return;
+    void nativeReader.setKeepScreenOn(true).catch(console.error);
+    return () => { void nativeReader.setKeepScreenOn(false).catch(console.error); };
+  }, [settings.keepScreenOn]);
 
   // Handle settings update
   const handleUpdateSettings = useCallback((newSettings: ReaderSettings) => {
     setSettings(newSettings);
-    saveSettings(newSettings);
-  }, []);
+    onSettingsChange?.(newSettings);
+    void saveSettings(newSettings);
+  }, [onSettingsChange]);
 
   // Switch chapter
   const goToChapter = useCallback(
-    (index: number, targetParagraphIndex: number = 0) => {
-      if (index < 0 || index >= book.chapters.length) return;
+    (index: number, targetParagraphIndex = 0, highlight = false) => {
+      if (!chapters[index] || leaving.current) return;
+      window.clearTimeout(tapTimer.current);
+      tapTimer.current = undefined;
+      highlightTarget.current = highlight;
       if (scrollSaveTimerRef.current !== null) {
         window.clearTimeout(scrollSaveTimerRef.current);
         scrollSaveTimerRef.current = null;
       }
 
-      setCurrentChapterIndex(index);
-      const totalCh = book.chapters.length || 1;
-      updateReadingProgress(
-        book.id,
-        book.chapters[index].id,
-        index,
-        (index / totalCh) * 100,
-        targetParagraphIndex
-      );
-
-      // Scroll to top or paragraph
-      setTimeout(() => {
-        if (containerRef.current) {
-          if (targetParagraphIndex > 0) {
-            const el = document.getElementById(`p-${targetParagraphIndex}`);
-            if (el) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              return;
-            }
-          }
-          containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
-        }
-      }, 30);
+      targetParagraph.current = targetParagraphIndex;
+      if (index === currentChapterIndex) {
+        restorePosition();
+      } else {
+        setCurrentChapter(undefined);
+        setCurrentChapterIndex(index);
+      }
+      setScrollPercentage(0);
+      updateReadingProgress(book.id, chapters[index].id, index, 0, Math.max(0, targetParagraphIndex))
+        .catch(() => showToast(t('saveError', settings.language)));
     },
-    [book.chapters, book.id]
+    [chapters, book.id, currentChapterIndex, restorePosition, showToast, settings.language]
   );
 
-  // Restore previous scroll on initial mount
+  const volumeEnabled = settings.volumeKeyNavigation &&
+    !isSearchOpen && !isSettingsOpen && !isBookmarksOpen && !isTocOpen && !zoomedImageSrc;
   useEffect(() => {
-    if (book.currentParagraphIndex && book.currentParagraphIndex > 0) {
-      setTimeout(() => {
-        const el = document.getElementById(`p-${book.currentParagraphIndex}`);
-        if (el) {
-          el.scrollIntoView({ behavior: 'auto', block: 'center' });
-        }
-      }, 100);
-    }
-  }, [book.currentParagraphIndex]);
+    if (!volumeEnabled) return;
+    void nativeReader.setVolumeKeyNavigation(true).catch(console.error);
+    return () => { void nativeReader.setVolumeKeyNavigation(false).catch(console.error); };
+  }, [volumeEnabled]);
+
+  useEffect(() => {
+    if (!volumeEnabled) return;
+    return nativeReader.onVolumeKey(key => {
+      const el = containerRef.current;
+      if (!el || !currentChapter || document.hidden || leaving.current) return;
+      const forward = (key === 'down') !== settings.volumeKeyInvert;
+      if (forward && el.scrollTop + el.clientHeight >= el.scrollHeight - 1) {
+        goToChapter(currentChapterIndex + 1);
+      } else if (!forward && el.scrollTop <= 1) {
+        goToChapter(currentChapterIndex - 1, -1);
+      } else {
+        el.scrollBy({ top: el.clientHeight * (forward ? 0.85 : -0.85), behavior: 'smooth' });
+      }
+    });
+  }, [volumeEnabled, currentChapter, currentChapterIndex, settings.volumeKeyInvert, goToChapter]);
 
   // Debounced scroll handler with hysteresis to avoid oscillation loops
   const handleScroll = () => {
     const container = containerRef.current;
-    if (!container || !currentChapter) return;
+    if (!container || !currentChapter || leaving.current) return;
     const { scrollTop } = container;
 
     if (settings.menuTrigger === 'scroll') {
       const delta = scrollTop - lastScrollY.current;
-      if (delta > 35 && scrollTop > 80 && showBars) {
-        setShowBars(false);
-        container.scrollTop += 52;
-      } else if (delta < -35 && !showBars) {
-        setShowBars(true);
-        container.scrollTop = Math.max(0, container.scrollTop - 52);
-      }
+      if (scrollTop < 15 || delta < -35) setShowBars(true);
+      else if (delta > 35 && scrollTop > 80) setShowBars(false);
+      if (Math.abs(delta) > 35 || scrollTop < 15) lastScrollY.current = scrollTop;
+    } else {
+      lastScrollY.current = scrollTop;
     }
-    lastScrollY.current = scrollTop;
 
     if (scrollSaveTimerRef.current !== null) {
       window.clearTimeout(scrollSaveTimerRef.current);
     }
 
-    const chapterId = currentChapter.id;
-    const chIdx = currentChapterIndex;
     scrollSaveTimerRef.current = window.setTimeout(() => {
-      if (!containerRef.current) return;
-      const { scrollTop: st, scrollHeight, clientHeight } = containerRef.current;
-      const maxScroll = scrollHeight - clientHeight;
-      const pct = maxScroll > 0 ? (st / maxScroll) * 100 : 0;
-      const { index: visiblePIndex } = findVisibleParagraphIndex(containerRef.current);
-      updateReadingProgress(book.id, chapterId, chIdx, pct, visiblePIndex);
+      saveCurrentProgress().catch(() => showToast(t('saveError', settings.language)));
     }, 300);
   };
-
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 2200);
-  }, []);
 
   // Bookmark current position
   const handleAddBookmarkAtCurrent = useCallback(
@@ -351,6 +412,24 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     [book.id, currentChapter, loadBookmarks, showToast, settings.language]
   );
 
+  const handleTap = (event: React.MouseEvent) => {
+    const paragraph = (event.target as HTMLElement).closest<HTMLElement>('[data-paragraph-index]');
+    const index = paragraph?.dataset.paragraphIndex;
+    const doubleTap = tapTimer.current !== undefined && index === tappedParagraph.current;
+    window.clearTimeout(tapTimer.current);
+    tapTimer.current = undefined;
+    if (window.getSelection()?.toString().trim()) return;
+    if (doubleTap) {
+      if (index !== undefined) void handleAddBookmarkAtCurrent(Number(index), paragraph?.textContent ?? '');
+      return;
+    }
+    tappedParagraph.current = index;
+    tapTimer.current = window.setTimeout(() => {
+      tapTimer.current = undefined;
+      if (settings.menuTrigger === 'tap' && !window.getSelection()?.toString().trim()) setShowBars(value => !value);
+    }, 300);
+  };
+
   const handleDeleteBookmark = useCallback(
     async (id: string) => {
       await removeBookmark(id);
@@ -362,13 +441,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
 
   const handleSelectBookmark = useCallback(
     (bm: Bookmark) => {
-      const chIdx = book.chapters.findIndex((c) => c.id === bm.chapterId);
+      const chIdx = chapters.findIndex((c) => c.id === bm.chapterId);
       if (chIdx !== -1) {
         goToChapter(chIdx, bm.paragraphIndex);
       }
       setIsBookmarksOpen(false);
     },
-    [book.chapters, goToChapter]
+    [chapters, goToChapter]
   );
 
   // Font family style mapping
@@ -398,13 +477,13 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     ? settings.customTextColor
     : `#${settings.customTextColor}`;
 
-  if (!book.chapters || book.chapters.length === 0) {
+  if (!chapters.length || currentChapter === null) {
     return (
       <div
-        className="w-full h-screen flex flex-col items-center justify-center p-6 text-center select-none"
+        className="w-full h-[100vh] supports-[height:100dvh]:h-[100dvh] flex flex-col items-center justify-center p-6 text-center select-none"
         style={{ backgroundColor: resolvedBg, color: resolvedText }}
       >
-        <p className="text-base font-semibold mb-2">{t('statusEmptyContent', settings.language)}</p>
+        <p className="text-base font-semibold mb-2">{t(chapters.length ? 'openError' : 'statusEmptyContent', settings.language)}</p>
         <button
           type="button"
           onClick={handleBackToLibrary}
@@ -416,26 +495,17 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
     );
   }
 
-  const totalChapters = book.chapters.length || 1;
-  const chapterPercentage = Math.min(100, Math.round(((currentChapterIndex + 1) / totalChapters) * 100));
+  const chapterPercentage = Math.round(calculateBookProgress(currentChapterIndex, scrollPercentage, chapters.length));
 
   return (
     <div
-      className="relative w-full h-screen overflow-hidden flex flex-col select-text"
+      className="relative w-full h-[100vh] supports-[height:100dvh]:h-[100dvh] overflow-hidden flex flex-col select-text"
       style={{
         backgroundColor: resolvedBg,
         color: resolvedText,
       }}
     >
-      {/* Camera / Status Bar Safe-Area Rectangle */}
-      <div
-        aria-hidden="true"
-        className="w-full shrink-0 z-50 pointer-events-none select-none transition-colors duration-200"
-        style={{
-          backgroundColor: resolvedBg,
-          height: statusBarHeight,
-        }}
-      />
+      <TopStatusBarSpacer bgColor={resolvedBg} />
 
       {/* Toast Notification */}
       {toastMessage && (
@@ -450,7 +520,9 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
 
       {/* Top App Bar */}
       <div
-        className={`w-full shrink-0 z-40 bg-[#252527] border-b border-[#303033] text-neutral-200 px-3 flex items-center justify-between transition-all duration-200 overflow-hidden ${
+        style={{ top: statusBarHeight }}
+        aria-hidden={!showBars}
+        className={`absolute left-0 w-full z-40 bg-[#252527] border-b border-[#303033] text-neutral-200 px-3 flex items-center justify-between transition-all duration-200 overflow-hidden ${
           showBars ? 'h-[52px] opacity-100 py-1.5' : 'h-0 opacity-0 py-0 border-b-0 pointer-events-none'
         }`}
       >
@@ -466,7 +538,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
           <div className="truncate">
             <div className="text-xs text-neutral-400 truncate">{book.title}</div>
             <div className="text-sm font-semibold text-white truncate">
-              {currentChapter?.title || t('chapter', settings.language)}
+              {chapters[currentChapterIndex]?.title || t('chapter', settings.language)}
             </div>
           </div>
         </div>
@@ -500,6 +572,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
 
           <button
             type="button"
+            onClick={() => setIsSearchOpen(true)}
+            className="p-2 rounded-lg text-neutral-300 hover:text-white hover:bg-[#252730]"
+            title={t('searchBook', settings.language)}
+          >
+            <Search className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setIsTocOpen(true)}
             className="p-2 rounded-lg text-neutral-300 hover:text-white hover:bg-[#252730] transition-colors"
             title={t('tableOfContents', settings.language)}
@@ -522,15 +603,15 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
       <div
         ref={containerRef}
         onScroll={handleScroll}
-        onClick={() => {
-          if (settings.menuTrigger === 'tap') {
-            toggleBars();
-          }
+        onMouseDown={e => {
+          if (tapTimer.current !== undefined && e.detail > 1) e.preventDefault();
         }}
+        onClick={handleTap}
         className="flex-1 min-h-0 overflow-y-auto overscroll-contain"
         style={{
-          paddingTop: '16px',
-          paddingBottom: '24px',
+          // Bars overlay the canvas, so toggling them never changes its scroll geometry.
+          paddingTop: '68px',
+          paddingBottom: 'calc(78px + env(safe-area-inset-bottom, 0px))',
         }}
       >
         <div
@@ -546,18 +627,18 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
         >
           <ChapterBody
             chapter={currentChapter}
+            bookId={book.id}
             hideChapterHeader={settings.hideChapterHeader}
             disableImages={settings.disableImages}
             paragraphSpacing={settings.paragraphSpacing}
             language={settings.language}
-            onBookmarkParagraph={handleAddBookmarkAtCurrent}
             onOpenImage={setZoomedImageSrc}
           />
 
           {/* Chapter End & Enlarged Navigation Footer */}
           <div className="pt-10 pb-10 mt-10 border-t border-neutral-700/30 flex flex-col items-center gap-5">
             <div className="text-xs uppercase tracking-wider font-medium opacity-50">
-              {currentChapterIndex >= book.chapters.length - 1
+              {currentChapterIndex >= chapters.length - 1
                 ? t('endOfBook', settings.language)
                 : t('endOfChapter', settings.language)}
             </div>
@@ -577,7 +658,7 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
 
               <button
                 type="button"
-                disabled={currentChapterIndex >= book.chapters.length - 1}
+                disabled={currentChapterIndex >= chapters.length - 1}
                 onClick={(e) => {
                   e.stopPropagation();
                   goToChapter(currentChapterIndex + 1);
@@ -594,7 +675,8 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
 
       {/* Bottom Bar */}
       <div
-        className={`w-full shrink-0 z-40 bg-[#1c1c1c] border-t border-[#2a2a2c] text-neutral-200 px-4 flex items-center justify-between transition-all duration-200 overflow-hidden ${
+        aria-hidden={!showBars}
+        className={`absolute bottom-0 left-0 w-full z-40 bg-[#1c1c1c] border-t border-[#2a2a2c] text-neutral-200 px-4 flex items-center justify-between transition-all duration-200 overflow-hidden ${
           showBars ? 'h-[54px] opacity-100 py-2' : 'h-0 opacity-0 py-0 border-t-0 pointer-events-none'
         }`}
         style={{
@@ -619,14 +701,14 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
           {t('chapterProgress', settings.language, {
             chapter: t('chapter', settings.language),
             current: currentChapterIndex + 1,
-            total: book.chapters.length,
+            total: chapters.length,
             pct: chapterPercentage,
           })}
         </button>
 
         <button
           type="button"
-          disabled={currentChapterIndex >= book.chapters.length - 1}
+          disabled={currentChapterIndex >= chapters.length - 1}
           onClick={() => goToChapter(currentChapterIndex + 1)}
           className="p-2 rounded-lg text-neutral-300 hover:text-white hover:bg-[#2a2a2e] disabled:opacity-30 disabled:pointer-events-none transition-colors"
           title={t('nextChapter', settings.language)}
@@ -652,12 +734,24 @@ export const ReaderView: React.FC<ReaderViewProps> = ({ book, onBack, initialSet
         onDeleteBookmark={handleDeleteBookmark}
       />
 
+      {isSearchOpen && (
+        <BookSearchDrawer
+          bookId={book.id}
+          language={settings.language}
+          onClose={() => setIsSearchOpen(false)}
+          onSelect={(index, paragraph) => {
+            setIsSearchOpen(false);
+            goToChapter(index, paragraph, true);
+          }}
+        />
+      )}
+
       <TableOfContentsDrawer
         isOpen={isTocOpen}
         onClose={() => setIsTocOpen(false)}
-        chapters={book.chapters}
+        chapters={chapters}
         language={settings.language}
-        currentChapterId={currentChapter?.id || ''}
+        currentChapterId={chapters[currentChapterIndex]?.id || ''}
         onSelectChapter={(_chId, idx) => goToChapter(idx)}
       />
 

@@ -5,39 +5,40 @@ import {
   Trash2,
   Clock,
   FileText,
-  AlertCircle,
-  Loader2,
-  X,
   Globe,
+  X,
 } from 'lucide-react';
-import { Capacitor } from '@capacitor/core';
-import { Book, ReaderSettings, DEFAULT_SETTINGS } from '../types/book';
+import { Book, ReaderSettings, DEFAULT_SETTINGS, calculateBookProgress } from '../types/book';
+import { BookImage } from './BookImage';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
-import { TopStatusBarSpacer } from './TopStatusBarSpacer';
+import { TopStatusBarSpacer, statusBarHeight } from './TopStatusBarSpacer';
 import { RanobeSettingsModal } from './RanobeSettingsModal';
 import { t } from '../services/i18n';
 
+export interface LibraryActions {
+  closeOverlay(): boolean;
+}
+
 interface LibraryViewProps {
+  ref?: React.Ref<LibraryActions>;
+  onImport: (file: File) => void;
   books: Book[];
   settings?: ReaderSettings;
   onUpdateSettings?: (settings: ReaderSettings) => void;
-  onOpenBook: (book: Book) => void;
-  onAddBook: (book: Book) => Promise<void>;
+  onOpenBook: (id: string) => void;
   onDeleteBook: (bookId: string) => Promise<void>;
 }
 
 export const LibraryView: React.FC<LibraryViewProps> = ({
+  ref,
+  onImport,
   books,
   settings,
   onUpdateSettings,
   onOpenBook,
-  onAddBook,
   onDeleteBook,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
-  const [isLoading, setIsLoading] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [bookToDelete, setBookToDelete] = useState<Book | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
@@ -45,12 +46,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   const lang = settings?.language || 'uk';
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const isCancelledRef = useRef<boolean>(false);
-
-  const isNative = typeof window !== 'undefined' && Capacitor.isNativePlatform();
-  const statusBarHeight = isNative
-    ? 'max(env(safe-area-inset-top, 0px), 38px)'
-    : 'env(safe-area-inset-top, 0px)';
+  React.useImperativeHandle(ref, () => ({
+    closeOverlay() {
+      if (isSettingsOpen) setIsSettingsOpen(false);
+      else if (bookToDelete) setBookToDelete(null);
+      else return false;
+      return true;
+    },
+  }));
 
   const filteredBooks = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -62,153 +65,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
   }, [books, searchTerm]);
 
-  const handleCancelUpload = () => {
-    isCancelledRef.current = true;
-    setIsLoading(false);
-    setStatusMessage(null);
-    setErrorMessage(t('cancelScan', lang));
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file) return;
-
-    isCancelledRef.current = false;
-    setIsLoading(true);
-    setErrorMessage(null);
-    setStatusMessage(t('statusReadingProgress', lang, { filename: file.name }));
-
-    try {
-      const lowerName = file.name.toLowerCase();
-      let ext = lowerName.split('.').pop() || '';
-      const isFb2Zip = lowerName.endsWith('.fb2.zip');
-      let newBook: Book | null = null;
-
-      const checkCancelled = () => isCancelledRef.current;
-
-      if (isFb2Zip || (ext === 'zip' && lowerName.includes('fb2'))) {
-        setStatusMessage(t('statusUnpackingZip', lang));
-        const [JSZipMod, { parseFb2Content }] = await Promise.all([
-          import('jszip'),
-          import('../services/parsers/fb2Parser'),
-        ]);
-        const buffer = await file.arrayBuffer();
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        const zip = await JSZipMod.default.loadAsync(buffer);
-        const fb2Entry = Object.values(zip.files).find((f) => f.name.toLowerCase().endsWith('.fb2'));
-        if (!fb2Entry) {
-          throw new Error(t('statusZipNoFb2', lang));
-        }
-        const text = await fb2Entry.async('text');
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        newBook = parseFb2Content(fb2Entry.name, text, lang);
-      } else if (ext === 'fb2') {
-        setStatusMessage(t('statusReadingFb2', lang));
-        const [{ parseFb2Content }, text] = await Promise.all([
-          import('../services/parsers/fb2Parser'),
-          file.text(),
-        ]);
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        newBook = parseFb2Content(file.name, text, lang);
-      } else if (ext === 'txt') {
-        setStatusMessage(t('statusSplittingTxt', lang));
-        const [{ parseTxtContent }, text] = await Promise.all([
-          import('../services/parsers/txtParser'),
-          file.text(),
-        ]);
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        newBook = parseTxtContent(file.name, text, lang);
-      } else if (ext === 'epub') {
-        setStatusMessage(t('statusParsingEpub', lang));
-        const [{ parseEpubFile }, buffer] = await Promise.all([
-          import('../services/parsers/epubParser'),
-          file.arrayBuffer(),
-        ]);
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        newBook = await parseEpubFile(
-          file.name,
-          buffer,
-          checkCancelled,
-          (curr, total) => {
-            setStatusMessage(t('statusParsingProgress', lang, { format: 'EPUB', current: curr, total }));
-          },
-          lang
-        );
-      } else if (ext === 'pdf') {
-        setStatusMessage(t('statusExtractingPdf', lang));
-        const [{ parsePdfFile }, buffer] = await Promise.all([
-          import('../services/parsers/pdfParser'),
-          file.arrayBuffer(),
-        ]);
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        newBook = await parsePdfFile(
-          file.name,
-          buffer,
-          checkCancelled,
-          (curr, total) => {
-            setStatusMessage(t('statusParsingProgress', lang, { format: 'PDF', current: curr, total }));
-          },
-          lang
-        );
-      } else if (ext === 'zip') {
-        setStatusMessage(t('statusUnpackingZip', lang));
-        const [JSZipMod, buffer] = await Promise.all([
-          import('jszip'),
-          file.arrayBuffer(),
-        ]);
-        if (checkCancelled()) throw new DOMException('Scanning cancelled by user', 'AbortError');
-        const zip = await JSZipMod.default.loadAsync(buffer);
-        const fb2Entry = Object.values(zip.files).find((f) => f.name.toLowerCase().endsWith('.fb2'));
-        if (fb2Entry) {
-          const [{ parseFb2Content }, text] = await Promise.all([
-            import('../services/parsers/fb2Parser'),
-            fb2Entry.async('text'),
-          ]);
-          newBook = parseFb2Content(fb2Entry.name, text, lang);
-        } else {
-          const mime = await zip.file('mimetype')?.async('text');
-          if (mime && mime.includes('epub')) {
-            const { parseEpubFile } = await import('../services/parsers/epubParser');
-            newBook = await parseEpubFile(file.name, buffer, checkCancelled, undefined, lang);
-          } else {
-            throw new Error(t('statusUnsupportedFormat', lang));
-          }
-        }
-      } else {
-        throw new Error(t('statusUnsupportedFormat', lang));
-      }
-
-      if (checkCancelled()) {
-        throw new DOMException('Scanning cancelled by user', 'AbortError');
-      }
-
-      if (newBook) {
-        setStatusMessage('...');
-        await onAddBook(newBook);
-      }
-    } catch (err: any) {
-      if (
-        err.name === 'AbortError' ||
-        err.message === 'ABORT_SCAN' ||
-        err.message === t('statusScanCancelled', lang) ||
-        err.message === 'Scanning cancelled by user' ||
-        err.message === 'Сканування скасовано користувачем' ||
-        err.message === 'Сканирование отменено пользователем'
-      ) {
-        // Quietly dismiss
-      } else {
-        setErrorMessage(err.message || 'Error');
-      }
-    } finally {
-      setIsLoading(false);
-      setStatusMessage(null);
-      if (fileInputRef.current) {
-        fileInputRef.current.value = '';
-      }
-    }
+    event.target.value = '';
+    if (file) onImport(file);
   };
 
   const formatLastRead = (ts: number) => {
@@ -233,9 +93,9 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-[#121316] text-neutral-200 flex flex-col">
+    <div className="min-h-[100vh] supports-[height:100dvh]:min-h-[100dvh] bg-[#121316] text-neutral-200 flex flex-col">
       {/* Safe Area Notch Shield */}
-      <TopStatusBarSpacer bgColor="#16171b" />
+      <TopStatusBarSpacer bgColor="#16171b" className="fixed inset-x-0 top-0" />
 
       {/* Top Navbar */}
       <header
@@ -281,15 +141,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
           />
           <button
             type="button"
-            disabled={isLoading}
             onClick={() => fileInputRef.current?.click()}
             className="h-9 min-w-[128px] w-auto px-3.5 bg-[#2196f3] hover:bg-[#1e88e5] text-white rounded-lg text-xs font-semibold shadow transition-all active:scale-95 disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0"
           >
-            {isLoading ? (
-              <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-            ) : (
-              <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
-            )}
+            <Plus className="w-4 h-4 stroke-[2.5] shrink-0" />
             <span className="truncate">{t('addBook', lang)}</span>
           </button>
         </div>
@@ -297,47 +152,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 md:p-8 flex flex-col gap-6">
-        {/* Parsing Progress / Loading Banner */}
-        {isLoading && (
-          <div className="bg-[#1c1f2b] border border-[#2b3954] rounded-xl p-4 flex items-center justify-between shadow-lg animate-in fade-in">
-            <div className="flex items-center gap-3">
-              <Loader2 className="w-5 h-5 text-[#2196f3] animate-spin shrink-0" />
-              <div>
-                <p className="text-xs font-semibold text-neutral-200">
-                  {statusMessage || t('statusReadingFile', lang)}
-                </p>
-                <p className="text-[10px] text-neutral-400 mt-0.5">
-                  {t('appName', lang)} - {t('librarySubtitle', lang)}
-                </p>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={handleCancelUpload}
-              className="text-xs font-semibold text-neutral-400 hover:text-white px-3 py-1.5 bg-[#262c3e] hover:bg-[#323a52] rounded-lg transition-colors border border-[#3b4766]"
-            >
-              {t('cancel', lang)}
-            </button>
-          </div>
-        )}
-
-        {/* Dismissible Error Banner */}
-        {errorMessage && (
-          <div className="bg-red-950/40 border border-red-800/60 rounded-xl p-4 flex items-start justify-between gap-3 text-red-200 text-xs shadow-lg animate-in fade-in">
-            <div className="flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-              <div className="leading-relaxed">{errorMessage}</div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setErrorMessage(null)}
-              className="p-1 rounded text-neutral-400 hover:text-white"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
         {/* Search bar and counter */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
           <div className="relative flex-1 max-w-md">
@@ -397,22 +211,14 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-4">
             {filteredBooks.map((book) => {
-              const progressPct = Math.min(
-                100,
-                Math.max(
-                  0,
-                  Math.round(
-                    ((book.currentChapterIndex + (book.scrollPercentage || 0) / 100) /
-                      (book.totalChapters || 1)) *
-                      100
-                  )
-                )
-              );
+              const progressPct = Math.round(calculateBookProgress(
+                book.currentChapterIndex, book.scrollPercentage || 0, book.totalChapters
+              ));
 
               return (
                 <div
                   key={book.id}
-                  onClick={() => onOpenBook(book)}
+                  onClick={() => onOpenBook(book.id)}
                   className="group relative bg-[#1c1d22] border border-[#2b2d37] sm:hover:border-neutral-600 rounded-xl overflow-hidden cursor-pointer flex flex-col justify-between transition-all duration-200 active:scale-[0.99] hover:shadow-xl shadow-black/40 select-none"
                   style={{
                     WebkitTouchCallout: 'none',
@@ -422,8 +228,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                 >
                   {/* Book Cover */}
                   <div className="relative w-full aspect-[2/3] bg-[#242620] overflow-hidden flex items-center justify-center select-none">
-                    {book.coverUrl && !failedCovers[book.id] ? (
-                      <img
+                    {(book.coverImageKey || book.coverUrl) && !failedCovers[book.id] ? (
+                      <BookImage
+                        bookId={book.id}
+                        imageKey={book.coverImageKey}
                         src={book.coverUrl}
                         alt={book.title}
                         loading="lazy"
@@ -458,7 +266,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                         e.stopPropagation();
                         setBookToDelete(book);
                       }}
-                      className="absolute top-2 left-2 p-1.5 bg-black/80 hover:bg-red-900/90 backdrop-blur-md rounded-lg text-neutral-300 hover:text-white border border-white/10 transition-all active:scale-95"
+                      className="absolute top-2 left-2 w-11 h-11 grid place-items-center bg-black/80 hover:bg-red-900/90 backdrop-blur-md rounded-lg text-neutral-300 hover:text-white border border-white/10 transition-all active:scale-95"
                       title={t('deleteBook', lang)}
                     >
                       <Trash2 className="w-3.5 h-3.5" />

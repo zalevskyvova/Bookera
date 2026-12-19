@@ -1,12 +1,13 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { useVirtualizer } from '@tanstack/react-virtual';
 import { X, Search, ListOrdered, Check } from 'lucide-react';
-import { Chapter, Language } from '../types/book';
+import { ChapterMeta, Language } from '../types/book';
 import { t } from '../services/i18n';
 
 interface TableOfContentsDrawerProps {
   isOpen: boolean;
   onClose: () => void;
-  chapters: Chapter[];
+  chapters: ChapterMeta[];
   currentChapterId: string;
   language?: Language;
   onSelectChapter: (chapterId: string, index: number) => void;
@@ -21,7 +22,7 @@ export const TableOfContentsDrawer: React.FC<TableOfContentsDrawerProps> = ({
   onSelectChapter,
 }) => {
   const [search, setSearch] = useState('');
-  const activeItemRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isOpen) {
@@ -52,11 +53,19 @@ export const TableOfContentsDrawer: React.FC<TableOfContentsDrawerProps> = ({
     );
   }, [indexedChapters, search]);
 
+  const virtualizer = useVirtualizer({
+    count: filteredChapters.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => 52,
+    overscan: 6,
+    enabled: isOpen,
+  });
+
   useEffect(() => {
-    if (isOpen && activeItemRef.current) {
-      activeItemRef.current.scrollIntoView({ block: 'center', behavior: 'auto' });
-    }
-  }, [isOpen]);
+    if (!isOpen || !filteredChapters.length) return;
+    const index = search.trim() ? 0 : filteredChapters.findIndex(({ ch }) => ch.id === currentChapterId);
+    virtualizer.scrollToIndex(Math.max(index, 0), { align: search.trim() ? 'start' : 'center' });
+  }, [isOpen, search, currentChapterId, filteredChapters, virtualizer]);
 
   if (!isOpen) return null;
 
@@ -75,7 +84,7 @@ export const TableOfContentsDrawer: React.FC<TableOfContentsDrawerProps> = ({
         {/* Header */}
         <div
           className="flex items-center justify-between px-5 pb-4 border-b border-[#2c2e36]"
-          style={{ paddingTop: 'calc(max(env(safe-area-inset-top, 0px), 24px) + 12px)' }}
+          style={{ paddingTop: 'calc(var(--status-bar-height) + 12px)' }}
         >
           <div className="flex items-center gap-2">
             <ListOrdered className="w-5 h-5 text-[#2196f3]" />
@@ -110,7 +119,8 @@ export const TableOfContentsDrawer: React.FC<TableOfContentsDrawerProps> = ({
 
         {/* Chapters list */}
         <div
-          className="flex-1 overflow-y-auto p-3 space-y-1.5"
+          ref={listRef}
+          className="flex-1 overflow-y-auto px-3"
           style={{
             paddingBottom: 'calc(max(env(safe-area-inset-bottom, 0px), 16px) + 16px)',
           }}
@@ -120,43 +130,46 @@ export const TableOfContentsDrawer: React.FC<TableOfContentsDrawerProps> = ({
               {t('noChapters', language)}
             </div>
           ) : (
-            filteredChapters.map(({ ch, originalIndex }) => {
-              const isCurrent = ch.id === currentChapterId;
+            <div className="relative" style={{ height: virtualizer.getTotalSize() }}>
+              {virtualizer.getVirtualItems().map(row => {
+                const { ch, originalIndex } = filteredChapters[row.index];
+                const isCurrent = ch.id === currentChapterId;
 
-              return (
-                <button
-                  key={ch.id}
-                  ref={isCurrent ? activeItemRef : undefined}
-                  type="button"
-                  onClick={() => {
-                    onSelectChapter(ch.id, originalIndex);
-                    onClose();
-                  }}
-                  className={`w-full flex items-center justify-between p-3 rounded-xl text-left text-sm transition-all ${
-                    isCurrent
-                      ? 'bg-[#2196f3]/15 text-[#2196f3] border border-[#2196f3]/40 font-semibold'
-                      : 'hover:bg-[#23252d] text-neutral-300 border border-transparent'
-                  }`}
-                >
-                  <div className="flex items-center gap-3 truncate pr-2">
-                    <span className="text-xs font-mono text-neutral-500 w-7 shrink-0 text-right">
-                      {originalIndex + 1}
-                    </span>
-                    <span className="truncate">{ch.title}</span>
-                  </div>
+                return (
+                  <button
+                    key={ch.id}
+                    style={{ transform: `translateY(${row.start}px)` }}
+                    type="button"
+                    onClick={() => {
+                      onSelectChapter(ch.id, originalIndex);
+                      onClose();
+                    }}
+                    className={`absolute top-0 left-0 h-12 w-full flex items-center justify-between p-3 rounded-xl text-left text-sm transition-colors ${
+                      isCurrent
+                        ? 'bg-[#2196f3]/15 text-[#2196f3] border border-[#2196f3]/40 font-semibold'
+                        : 'hover:bg-[#23252d] text-neutral-300 border border-transparent'
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 truncate pr-2">
+                      <span className="text-xs font-mono text-neutral-500 w-7 shrink-0 text-right">
+                        {originalIndex + 1}
+                      </span>
+                      <span className="truncate">{ch.title}</span>
+                    </div>
 
-                  {isCurrent && (
-                    <span
-                      className="shrink-0 text-[#2196f3]"
-                      title={t('current', language)}
-                      aria-label={t('current', language)}
-                    >
-                      <Check className="w-4 h-4" />
-                    </span>
-                  )}
-                </button>
-              );
-            })
+                    {isCurrent && (
+                      <span
+                        className="shrink-0 text-[#2196f3]"
+                        title={t('current', language)}
+                        aria-label={t('current', language)}
+                      >
+                        <Check className="w-4 h-4" />
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

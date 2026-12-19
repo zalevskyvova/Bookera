@@ -8,16 +8,19 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "sync": "npm run build && npx cap sync android",
-    "build:apk": "npm run sync && powershell -Command \"$env:JAVA_HOME = '$env:USERPROFILE\\.jdks\\jdk17\\jdk-17.0.20.1+1'; $env:ANDROID_HOME = \\\"$env:LOCALAPPDATA\\Android\\Sdk\\\"; cd android; .\\gradlew.bat assembleDebug; Copy-Item 'app\\build\\outputs\\apk\\debug\\app-debug.apk' '..\\Bookera.apk' -Force\"",
-    "open:android": "npx cap open android"
+    "build:apk": "npm run sync && powershell -NoProfile -Command \"if (-not $env:JAVA_HOME) { $env:JAVA_HOME = Get-ChildItem -Directory -Path ($env:ProgramFiles + '\\Microsoft\\jdk-21*'), ($HOME + '\\.jdks\\*-21*') -ErrorAction SilentlyContinue | Where-Object { Test-Path (Join-Path $_.FullName 'bin\\javac.exe') } | Select-Object -First 1 -ExpandProperty FullName; if (-not $env:JAVA_HOME) { throw 'Set JAVA_HOME to JDK 21' } }; if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = Join-Path $env:LOCALAPPDATA 'Android\\Sdk' }; Set-Location -LiteralPath android; .\\gradlew.bat assembleDebug; if ($LASTEXITCODE) { exit $LASTEXITCODE }; Copy-Item -LiteralPath 'app\\build\\outputs\\apk\\debug\\app-debug.apk' -Destination '..\\Bookera.apk' -Force -ErrorAction Stop\"",
+    "open:android": "npx cap open android",
+    "test": "vitest run"
   },
   "dependencies": {
     "@capacitor/android": "^7.0.1",
     "@capacitor/app": "^7.0.0",
     "@capacitor/core": "^7.0.1",
     "@capacitor/status-bar": "^7.0.0",
+    "@tanstack/react-virtual": "^3.15.4",
     "idb": "^8.0.2",
     "jszip": "^3.10.1",
+    "linkedom": "^0.18.15",
     "lucide-react": "^1.16.0",
     "pdfjs-dist": "^4.10.38",
     "react": "^19.0.0",
@@ -31,10 +34,13 @@
     "@types/react-dom": "^19.0.3",
     "@vitejs/plugin-react": "^4.3.4",
     "autoprefixer": "^10.4.20",
+    "fake-indexeddb": "^6.2.9",
+    "happy-dom": "^21.0.4",
     "postcss": "^8.5.1",
     "puppeteer-core": "^25.16.0",
     "tailwindcss": "^3.4.17",
     "typescript": "~5.7.2",
-    "vite": "^6.1.0"
+    "vite": "^6.1.0",
+    "vitest": "^5.1.2"
   }
 }
